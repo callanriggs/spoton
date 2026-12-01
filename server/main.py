@@ -4,10 +4,16 @@ Run with: python -m uvicorn server.main:app --host 0.0.0.0 --port 8001
 (from the project root, with the venv active)
 
 Endpoints:
-  GET /health    - liveness check
-  GET /sweeping   - every street sweeping schedule row, keyed by CNN segment
+  GET /health       - liveness check
+  GET /sweeping      - street sweeping schedule rows, each with a CNN segment + line geometry
+  GET /regulations   - time limits / RPP / government-permit rows, each with its own line geometry
+  GET /meters         - metered parking spaces, each with its schedule(s) and rate(s) joined in
+
+Data is loaded once at startup from the JSON files scripts/fetch_*.py caches into
+data/ -- restart this process after re-running a fetch script to pick up fresh data.
 """
 import json
+from collections import defaultdict
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -24,15 +30,58 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-with open(DATA_DIR / "street_sweeping.json", encoding="utf-8") as f:
-    sweeping_rows = json.load(f)
+
+def load(filename: str) -> list[dict]:
+    with open(DATA_DIR / filename, encoding="utf-8") as f:
+        return json.load(f)
+
+
+sweeping_rows = load("street_sweeping.json")
+regulation_rows = load("regulations.json")
+meter_locations = load("meters_locations.json")
+meter_schedules = load("meters_schedules.json")
+meter_rates = load("meters_rates.json")
+
+# Join meter schedules and rates onto each meter location by post_id, so the client
+# gets one self-contained object per meter instead of three datasets to cross-reference.
+schedules_by_post_id: dict[str, list[dict]] = defaultdict(list)
+for row in meter_schedules:
+    schedules_by_post_id[row["post_id"]].append(row)
+
+rates_by_post_id: dict[str, list[dict]] = defaultdict(list)
+for row in meter_rates:
+    rates_by_post_id[row["post_id"]].append(row)
+
+meters = [
+    {
+        **location,
+        "schedules": schedules_by_post_id.get(location["post_id"], []),
+        "rates": rates_by_post_id.get(location["post_id"], []),
+    }
+    for location in meter_locations
+]
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "sweeping_rows": len(sweeping_rows)}
+    return {
+        "status": "ok",
+        "sweeping_rows": len(sweeping_rows),
+        "regulation_rows": len(regulation_rows),
+        "meters": len(meters),
+    }
 
 
 @app.get("/sweeping")
 def sweeping():
     return sweeping_rows
+
+
+@app.get("/regulations")
+def regulations():
+    return regulation_rows
+
+
+@app.get("/meters")
+def get_meters():
+    return meters
