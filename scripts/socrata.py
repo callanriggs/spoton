@@ -12,7 +12,10 @@ def fetch_dataset(dataset_id: str) -> list[dict]:
     while True:
         resp = requests.get(
             url,
-            params={"$limit": PAGE_SIZE, "$offset": offset},
+            # Socrata doesn't guarantee stable row order across paginated requests
+            # unless you explicitly sort -- without this, $limit/$offset silently
+            # returns some rows twice (and skips others) across page boundaries.
+            params={"$limit": PAGE_SIZE, "$offset": offset, "$order": ":id"},
             timeout=30,
         )
         resp.raise_for_status()

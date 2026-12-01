@@ -56,7 +56,7 @@ export default function MapScreen() {
 
         {meters.map((meter) => (
           <Marker
-            key={meter.post_id}
+            key={meter.objectid}
             coordinate={{ latitude: Number(meter.latitude), longitude: Number(meter.longitude) }}
             pinColor={meter.active_meter_flag === 'M' ? '#1E66F5' : '#999999'}
           />

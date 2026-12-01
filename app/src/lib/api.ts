@@ -56,6 +56,7 @@ export interface MeterRate {
 }
 
 export interface MeterRow {
+  objectid: string;
   post_id: string;
   street_name: string;
   street_num: string;
