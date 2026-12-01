@@ -5,6 +5,9 @@ Run with: python -m uvicorn server.main:app --host 0.0.0.0 --port 8001
 
 Endpoints:
   GET /health       - liveness check
+  GET /nearby        - the primary lookup: given lat/lng, every rule that applies right
+                        there, merged into one object -- this is what the app's main
+                        "Here" screen calls
   GET /sweeping      - street sweeping schedule rows, each with a CNN segment + line geometry
   GET /regulations   - time limits / RPP / government-permit rows, each with its own line geometry
   GET /meters         - metered parking spaces, each with its schedule(s) and rate(s) joined in
@@ -21,8 +24,16 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from server.bbox import BBox, filter_and_cap
+from server.geo import nearest_matches
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+# How far (meters) a rule's geometry can be from the user's point and still count as
+# "applies here". Sweeping/regulation lines run down the middle of a block, so these
+# need to comfortably cover "parked at the curb", not just dead-center of the street.
+SWEEPING_MAX_M = 40
+REGULATION_MAX_M = 35
+METER_MAX_M = 20
 
 app = FastAPI(title="SpotOn API")
 
@@ -72,6 +83,32 @@ def health():
         "sweeping_rows": len(sweeping_rows),
         "regulation_rows": len(regulation_rows),
         "meters": len(meters),
+    }
+
+
+@app.get("/nearby")
+def nearby(lat: float, lng: float):
+    sweep_hits = nearest_matches(sweeping_rows, "line", lat, lng, SWEEPING_MAX_M)
+    corridor = None
+    cnn = None
+    sweeping_result: list[dict] = []
+    if sweep_hits:
+        _, nearest = sweep_hits[0]
+        cnn, blockside = nearest["cnn"], nearest["blockside"]
+        corridor = nearest["corridor"]
+        # Pull every weekday's row for this exact block side, not just the nearest
+        # one -- a block usually has several separate rows, one per cleaning day.
+        sweeping_result = [r for r in sweeping_rows if r["cnn"] == cnn and r["blockside"] == blockside]
+
+    regulation_result = [row for _, row in nearest_matches(regulation_rows, "shape", lat, lng, REGULATION_MAX_M, limit=5)]
+    meter_result = [row for _, row in nearest_matches(meters, "shape", lat, lng, METER_MAX_M)]
+
+    return {
+        "corridor": corridor,
+        "cnn": cnn,
+        "sweeping": sweeping_result,
+        "regulations": regulation_result,
+        "meters": meter_result,
     }
 
 

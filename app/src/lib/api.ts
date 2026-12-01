@@ -89,3 +89,19 @@ export function fetchRegulations(backendUrl: string, bounds: Bounds): Promise<Re
 export function fetchMeters(backendUrl: string, bounds: Bounds): Promise<MeterRow[]> {
   return getJson(backendUrl, '/meters', bounds);
 }
+
+export interface NearbyResponse {
+  corridor: string | null;
+  cnn: string | null;
+  sweeping: SweepingRow[];
+  regulations: RegulationRow[];
+  meters: MeterRow[];
+}
+
+/** The primary lookup: every rule that applies at this exact point, merged into one
+ * answer. This is what the app's main "Here" screen calls -- no map rendering needed. */
+export async function fetchNearby(backendUrl: string, lat: number, lng: number): Promise<NearbyResponse> {
+  const res = await fetch(`${backendUrl}/nearby?lat=${lat}&lng=${lng}`);
+  if (!res.ok) throw new Error(`/nearby failed: HTTP ${res.status}`);
+  return res.json();
+}

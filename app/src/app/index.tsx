@@ -1,101 +1,109 @@
-import { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { useMapData } from '@/hooks/use-map-data';
-import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
+import { useHere } from '@/hooks/use-here';
+import { formatMeter, formatRegulation, formatSweeping } from '@/lib/format-rules';
 
-// Civic Center-ish, wide enough to see several blocks without immediately hitting
-// the per-request row cap (server/bbox.py's MAX_ROWS).
-const INITIAL_REGION: Region = {
-  latitude: 37.7793,
-  longitude: -122.4193,
-  latitudeDelta: 0.012,
-  longitudeDelta: 0.012,
-};
-
-export default function MapScreen() {
-  const { sweeping, regulations, meters, loading, error, onRegionChangeComplete, loadBounds, regionToBounds } =
-    useMapData();
-  const loadedInitial = useRef(false);
-
-  useEffect(() => {
-    if (loadedInitial.current) return;
-    loadedInitial.current = true;
-    loadBounds(regionToBounds(INITIAL_REGION));
-  }, [loadBounds, regionToBounds]);
-
+function Section({ title, bullets, emptyText }: { title: string; bullets: string[]; emptyText: string }) {
   return (
-    <View style={styles.container}>
-      <MapView
-        style={styles.map}
-        initialRegion={INITIAL_REGION}
-        onRegionChangeComplete={onRegionChangeComplete}
-        showsUserLocation
-      >
-        {sweeping.map((row, i) => (
-          <Polyline
-            key={`sweep-${row.cnn}-${row.weekday}-${i}`}
-            coordinates={lineStringToCoords(row.line)}
-            strokeColor="#2E8B57"
-            strokeWidth={3}
-          />
-        ))}
-
-        {regulations.map((row) =>
-          multiLineStringToCoordsList(row.shape).map((coords, i) => (
-            <Polyline
-              key={`reg-${row.objectid}-${i}`}
-              coordinates={coords}
-              strokeColor="#E07A1F"
-              strokeWidth={3}
-            />
-          )),
-        )}
-
-        {meters.map((meter) => (
-          <Marker
-            key={meter.objectid}
-            coordinate={{ latitude: Number(meter.latitude), longitude: Number(meter.longitude) }}
-            pinColor={meter.active_meter_flag === 'M' ? '#1E66F5' : '#999999'}
-          />
-        ))}
-      </MapView>
-
-      <SafeAreaView style={styles.overlay} edges={['top']} pointerEvents="none">
-        <View style={styles.statusBar}>
-          <Text style={styles.statusText}>
-            {loading
-              ? 'Loading...'
-              : `${sweeping.length} sweeping · ${regulations.length} regulations · ${meters.length} meters`}
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {bullets.length === 0 ? (
+        <Text style={styles.emptyText}>{emptyText}</Text>
+      ) : (
+        bullets.map((bullet, i) => (
+          <Text key={i} style={styles.bullet}>
+            {'• '}
+            {bullet}
           </Text>
-          {error && <Text style={styles.errorText}>{error}</Text>}
-        </View>
-      </SafeAreaView>
-
-      {loading && (
-        <View style={styles.spinner} pointerEvents="none">
-          <ActivityIndicator size="small" />
-        </View>
+        ))
       )}
     </View>
   );
 }
 
+export default function HereScreen() {
+  const { state, data, error, refresh } = useHere();
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      {(state === 'requesting-permission' || state === 'locating' || state === 'loading') && (
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" />
+          <Text style={styles.statusText}>
+            {state === 'requesting-permission' && 'Requesting location access...'}
+            {state === 'locating' && 'Finding your location...'}
+            {state === 'loading' && 'Checking the rules here...'}
+          </Text>
+        </View>
+      )}
+
+      {state === 'error' && (
+        <View style={styles.centered}>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable style={styles.retryButton} onPress={refresh}>
+            <Text style={styles.retryButtonText}>Try Again</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {state === 'ready' && data && (
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.corridor}>{data.corridor ?? 'Unknown street'}</Text>
+          <Text style={styles.subtitle}>Here's what applies right where you're standing</Text>
+
+          <Section
+            title="Street Cleaning"
+            bullets={formatSweeping(data.sweeping)}
+            emptyText="No street cleaning schedule found nearby."
+          />
+          <Section
+            title="Regulations"
+            bullets={data.regulations.map(formatRegulation)}
+            emptyText="No time limit or permit regulation found nearby."
+          />
+          <Section
+            title="Metered Parking"
+            bullets={data.meters.map(formatMeter)}
+            emptyText="No meter found nearby — likely unmetered, but check signage."
+          />
+
+          <Pressable style={styles.refreshButton} onPress={refresh}>
+            <Text style={styles.refreshButtonText}>Refresh</Text>
+          </Pressable>
+
+          <Text style={styles.disclaimer}>
+            Based on SF open data. Always check posted street signage — this can be out of date or
+            incomplete.
+          </Text>
+        </ScrollView>
+      )}
+    </SafeAreaView>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  map: { flex: 1 },
-  overlay: { position: 'absolute', top: 0, left: 0, right: 0 },
-  statusBar: {
-    marginTop: 8,
-    marginHorizontal: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  container: { flex: 1, backgroundColor: '#0B0F14' },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 32 },
+  statusText: { color: '#AAB4BE', fontSize: 15 },
+  errorText: { color: '#FF8A80', fontSize: 15, textAlign: 'center' },
+  retryButton: { backgroundColor: '#1E66F5', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
+  retryButtonText: { color: 'white', fontWeight: '600' },
+  content: { padding: 20, gap: 8 },
+  corridor: { color: 'white', fontSize: 30, fontWeight: '700' },
+  subtitle: { color: '#AAB4BE', fontSize: 14, marginBottom: 12 },
+  section: { marginBottom: 20 },
+  sectionTitle: { color: '#8FD3A8', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 },
+  bullet: { color: 'white', fontSize: 15, lineHeight: 22 },
+  emptyText: { color: '#6B7684', fontSize: 14, fontStyle: 'italic' },
+  refreshButton: {
+    alignSelf: 'center',
+    backgroundColor: '#1A2129',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.65)',
+    marginTop: 8,
   },
-  statusText: { color: 'white', fontSize: 12, textAlign: 'center' },
-  errorText: { color: '#FF8A80', fontSize: 12, textAlign: 'center', marginTop: 4 },
-  spinner: { position: 'absolute', top: 60, right: 16 },
+  refreshButtonText: { color: 'white', fontWeight: '600' },
+  disclaimer: { color: '#6B7684', fontSize: 11, textAlign: 'center', marginTop: 20 },
 });
