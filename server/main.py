@@ -15,9 +15,12 @@ data/ -- restart this process after re-running a fetch script to pick up fresh d
 import json
 from collections import defaultdict
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from server.bbox import BBox, filter_and_cap
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -73,15 +76,15 @@ def health():
 
 
 @app.get("/sweeping")
-def sweeping():
-    return sweeping_rows
+def sweeping(bbox: Annotated[BBox, Depends()]):
+    return filter_and_cap(sweeping_rows, bbox, "line")
 
 
 @app.get("/regulations")
-def regulations():
-    return regulation_rows
+def regulations(bbox: Annotated[BBox, Depends()]):
+    return filter_and_cap(regulation_rows, bbox, "shape")
 
 
 @app.get("/meters")
-def get_meters():
-    return meters
+def get_meters(bbox: Annotated[BBox, Depends()]):
+    return filter_and_cap(meters, bbox, "shape")
