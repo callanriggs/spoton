@@ -1,5 +1,4 @@
-/** The "Here" screen's own white/navy palette -- distinct from the generic light/dark
- * theme in constants/theme.ts, which other (not-yet-built) screens may still use. */
+/** SpotOn's white/navy palette. The app is light-only (app.json userInterfaceStyle). */
 export const SpotOnColors = {
   background: '#FFFFFF',
   surface: '#F3F6FB',

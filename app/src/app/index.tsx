@@ -164,6 +164,20 @@ function StreetCleaningCard({ status }: { status: CleaningStatus }) {
   );
 }
 
+/** In place of the rule cards when the picked street isn't near enough to tell: the
+ * rules here belong to a different street, so showing them under this name would be
+ * wrong. */
+function StreetNotNearbyCard({ street }: { street: string | null }) {
+  return (
+    <View style={styles.card}>
+      <Text style={[styles.neutralText, { color: SpotOnColors.navyMuted }]}>
+        {`\u{1F4CD} Too far from ${street ?? 'this street'} to tell`}
+      </Text>
+      <Text style={styles.detailText}>{'Move closer to it, or pick another street.'}</Text>
+    </View>
+  );
+}
+
 function StreetGradeCard() {
   return (
     <View style={[styles.card, styles.cardDisabled]}>
@@ -265,8 +279,14 @@ export default function HereScreen() {
               </Text>
             )}
 
-            <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-            <StreetCleaningCard status={cleaningStatus(data)} />
+            {data.street_found === false ? (
+              <StreetNotNearbyCard street={street} />
+            ) : (
+              <>
+                <PermitZoneCard badge={getPermitBadge(data.regulations)} />
+                <StreetCleaningCard status={cleaningStatus(data)} />
+              </>
+            )}
             <StreetGradeCard />
           </View>
 

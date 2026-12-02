@@ -1,7 +1,7 @@
 import pytest
 
 from server.lookup import Datasets, lookup
-from tests.fixtures import ELM, GRAND_X, MAPLE_Y, divided_street_rows, ll, regulation_rows, sweep_row, sweeping_rows
+from tests.fixtures import ELM, GRAND_X, MAPLE_Y, divided_street_rows, line, ll, regulation_rows, sweep_row, sweeping_rows
 
 
 @pytest.fixture
@@ -145,6 +145,40 @@ class TestDividedStreet:
     def test_compass_side_on_an_ordinary_street(self, data):
         result = lookup(data, *ll(100, 6), street="Elm Street", side="South")
         assert (result["blockside"], weekdays(result)) == ("South", ["Tues"])
+
+
+class TestPickedStreetNotNearby:
+    """A picked street that has no block beside the user must not be shown with some
+    other street's curbs under its name."""
+
+    @pytest.fixture
+    def picked(self):
+        sweeping = sweeping_rows() + [
+            # Birch St runs parallel to Maple, 95m north of it.
+            sweep_row("700", "Birch St", "L", "North", "Wed", line((0, MAPLE_Y + 95), (200, MAPLE_Y + 95))),
+            # Maple St's next block east is swept; the user's block (x 0-200) isn't.
+            sweep_row("800", "Maple St", "L", "North", "Thu", line((220, MAPLE_Y), (420, MAPLE_Y))),
+        ]
+        return Datasets(sweeping=sweeping, regulations=regulation_rows(), meters=[])
+
+    def test_far_street_is_not_found(self, picked):
+        result = lookup(picked, *ll(100, MAPLE_Y + 3), street="Birch Street")
+        assert result["street_found"] is False
+        assert result["regulations"] == []
+        assert result["side"] is None
+
+    def test_unswept_block_of_a_swept_street_uses_its_curbs(self, picked):
+        result = lookup(picked, *ll(100, MAPLE_Y + 3), street="Maple Street")
+        assert result["street_found"] is True
+        assert (result["blockside"], reg_ids(result)) == ("North", ["maple-north"])
+
+    def test_street_not_in_sweeping_data_is_trusted(self, data):
+        result = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street")
+        assert result["street_found"] is True
+        assert reg_ids(result) == ["maple-north"]
+
+    def test_no_street_given(self, picked):
+        assert lookup(picked, *ll(100, MAPLE_Y + 3))["street_found"] is True
 
 
 class TestCurbSides:

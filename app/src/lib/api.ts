@@ -174,6 +174,9 @@ export interface NearbyResponse {
    *    named differently from the city's data)
    *  - not_found: no street name to go on, and no block nearby */
   sweeping_coverage: 'listed' | 'block_not_listed' | 'street_not_listed' | 'not_found';
+  /** False when the street asked for (picked, or from the geocoder) has no block near
+   * this spot: the rules nearby are some other street's, so none are returned. */
+  street_found?: boolean;
   /** Regulations along the user's side of the block, nearest first. */
   regulations: RegulationRow[];
   meters: MeterRow[];

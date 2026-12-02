@@ -212,3 +212,18 @@ def test_francisco_van_ness_to_polk_sides(data, lng):
     assert north["blockside"] == "North"
     assert north["regulations"] == []
     assert {row["weekday"] for row in north["sweeping"]} == {"Mon"}
+
+
+# Located on Chestnut between Van Ness and Polk (a block with no sweeping line), then
+# picked a street that's a block away: its rules must not be Chestnut's.
+@pytest.mark.parametrize("street", ["Francisco Street", "Van Ness Avenue"])
+def test_picking_a_street_a_block_away_is_not_found(data, street):
+    result = lookup(data, 37.80228, -122.4237, street=street)
+    assert result["street_found"] is False
+    assert result["regulations"] == []
+
+
+def test_own_unswept_block_still_found(data):
+    result = lookup(data, 37.80228, -122.4237, street="Chestnut Street")
+    assert result["street_found"] is True
+    assert result["regulations"][0]["objectid"] == "5715"

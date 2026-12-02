@@ -331,7 +331,52 @@ def _curb_sides(data: Datasets, lat: float, lng: float, side: str | None) -> dic
         "blockside": label,
         "other_side": {"side": flipped, "blockside": other_label},
         "regulations": regulations,
+        # The street's middle, in the user-centered projection, for _lines_up.
+        "center": (cx, cy),
+        "direction": (ux, uy),
     }
+
+
+# A block missing from the sweeping data is checked against the rest of its street:
+# its neighboring blocks' centerlines, within this distance, extended straight across.
+STREET_LINE_SEARCH_M = 400
+
+
+def _street_segments(data: Datasets, lat: float, lng: float, street: str) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """(start point, unit direction) of every segment of `street`'s block centerlines
+    within STREET_LINE_SEARCH_M, in the projection centered on lat/lng."""
+    proj = LocalProjection(lat, lng)
+    segments = []
+    for _, row in nearest_hits(data.sweeping, "line", lat, lng, STREET_LINE_SEARCH_M):
+        if normalize_street_name(row["corridor"]) != street:
+            continue
+        for part in _project_lines(proj, row["line"]):
+            for (ax, ay), (bx, by) in zip(part, part[1:]):
+                length = math.hypot(bx - ax, by - ay)
+                if length >= 5:  # shorter ones (corner jogs) give no usable direction
+                    segments.append(((ax, ay), ((bx - ax) / length, (by - ay) / length)))
+    return segments
+
+
+def _lines_up(
+    segments: list[tuple[tuple[float, float], tuple[float, float]]],
+    point: tuple[float, float],
+    direction: tuple[float, float],
+    max_offset_m: float,
+) -> bool:
+    """Whether a street middle (or curb) at `point`, running along `direction`, lies on
+    the straight extension of one of the street's centerline segments.
+
+    Regulation lines carry no street name, so this is how curbs found for a block with
+    no sweeping line are tied to the street the user asked for: Chestnut between Van
+    Ness and Polk isn't swept, but Chestnut's other blocks line up with its curbs.
+    Francisco's don't -- they're parallel, but 95m off."""
+    for (ax, ay), (ux, uy) in segments:
+        if abs(ux * direction[0] + uy * direction[1]) < REGULATION_MIN_PARALLEL:
+            continue
+        if abs(ux * (point[1] - ay) - uy * (point[0] - ax)) <= max_offset_m:
+            return True
+    return False
 
 
 def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, side: str | None = None) -> dict:
@@ -400,9 +445,19 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
         flipped = "L" if chosen_side == "R" else "R"
         other_side = {"side": flipped, "blockside": _blockside_label(block_rows, flipped)}
 
+    # False when the user asked for a street (by picking it, or via the geocoder) and
+    # the rules nearby belong to some other street: the client says "too far from X to
+    # tell" rather than showing them under X's name.
+    street_found = True
+    # Only a street with blocks in the sweeping data can be checked; otherwise the hint
+    # is trusted as before.
+    verify = bool(hint) and hint in data.swept_streets
+    segments = _street_segments(data, lat, lng, hint) if verify and not nearest else []
     if nearest:
         regulation_result = _regulations_on_block_side(data, lat, lng, nearest["line"], chosen_side)
-    elif (curbs := _curb_sides(data, lat, lng, side)) is not None:
+    elif (curbs := _curb_sides(data, lat, lng, side)) is not None and (
+        not verify or _lines_up(segments, curbs["center"], curbs["direction"], CURB_PAIR_MAX_M / 2)
+    ):
         # No sweeping centerline (plenty of real blocks are never swept), but the two
         # curbs' regulation lines show where the street is and which side the user's on.
         regulation_result = curbs["regulations"]
@@ -411,9 +466,12 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
         # Nothing to tell the sides apart. Regulations carry no street name, so the
         # nearest by raw distance is the best available; returning none would read as
         # "no permit needed", which is worse.
-        regulation_result = [
-            row for _, row in nearest_matches(data.regulations, "shape", lat, lng, REGULATION_MAX_M, limit=REGULATION_LIMIT)
-        ]
+        reg_hits = nearest_hits(data.regulations, "shape", lat, lng, REGULATION_MAX_M)
+        if reg_hits and verify:
+            # Keep only curbs of the street asked for; none at all means it isn't here.
+            reg_hits = [(h, row) for h, row in reg_hits if _lines_up(segments, h.foot, h.direction, REGULATION_CURB_MAX_M)]
+            street_found = bool(reg_hits)
+        regulation_result = [row for _, row in reg_hits[:REGULATION_LIMIT]]
 
     meter_hits = nearest_matches(data.meters, "shape", lat, lng, METER_MAX_M)
     if hint:
@@ -444,6 +502,7 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
         "other_side": other_side,
         "sweeping": sweeping_result,
         "sweeping_coverage": coverage,
+        "street_found": street_found,
         "regulations": regulation_result,
         "meters": meter_result,
         "candidates": candidates,
