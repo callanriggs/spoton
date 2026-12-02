@@ -6,8 +6,8 @@ import { SpotOnColors } from '@/constants/colors';
 import { useHere } from '@/hooks/use-here';
 import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
 import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
-import { nextSweeping, sweepingUrgencyStyle } from '@/lib/sweeping-urgency';
 import type { NearbyResponse } from '@/lib/api';
+import { type CleaningStatus, cleaningStatus, formatShortDate } from '@/lib/street-cleaning';
 
 const THUMBNAIL_DELTA = 0.0035;
 
@@ -82,18 +82,85 @@ function PermitZoneCard({ badge }: { badge: PermitBadge }) {
       {badge.kind === 'none' && (
         <Text style={styles.neutralText}>{'✅ No permit required'}</Text>
       )}
+      {badge.kind === 'no-data' && (
+        <>
+          <Text style={[styles.neutralText, { color: SpotOnColors.navyMuted }]}>
+            {'No permit zone or time limit on record'}
+          </Text>
+          <Text style={styles.detailText}>{'Check the posted signs before leaving your car.'}</Text>
+        </>
+      )}
     </View>
   );
 }
 
-function StreetCleaningCard({ sweeping }: { sweeping: NearbyResponse['sweeping'] }) {
-  const urgency = sweepingUrgencyStyle(nextSweeping(sweeping));
+interface CleaningView {
+  color: string;
+  headline: string;
+  details: string[];
+}
+
+function sideName(blockside: string | null): string {
+  return blockside ? `the ${blockside.toLowerCase()} side` : 'this side';
+}
+
+/** Only a real scheduled date gets an urgency color (green included). Every "we don't
+ * know" state is gray, so missing data never looks like the all-clear. */
+function cleaningView(status: CleaningStatus): CleaningView {
+  switch (status.kind) {
+    case 'scheduled': {
+      const when = `${formatShortDate(status.date)} · ${status.window}`;
+      const details = [...(status.daysUntil > 1 ? [`Next: ${when}`] : []), ...status.schedule];
+      if (status.inProgress) {
+        return { color: SpotOnColors.red, headline: `\u{1F6A8} Street cleaning now (${status.window})`, details: status.schedule };
+      }
+      if (status.daysUntil === 0) {
+        return { color: SpotOnColors.red, headline: `\u{1F6A8} Street cleaning today, ${status.window}`, details: status.schedule };
+      }
+      if (status.daysUntil === 1) {
+        return { color: SpotOnColors.orange, headline: `⚠️ Street cleaning tomorrow, ${status.window}`, details: status.schedule };
+      }
+      if (status.daysUntil <= 3) {
+        return { color: SpotOnColors.yellow, headline: `⏳ Street cleaning in ${status.daysUntil} days`, details };
+      }
+      return { color: SpotOnColors.green, headline: `✅ Next street cleaning in ${status.daysUntil} days`, details };
+    }
+    case 'no-upcoming':
+      return {
+        color: SpotOnColors.gray,
+        headline: '❔ Couldn’t work out the next cleaning date',
+        details: [...status.schedule, 'Check the posted signs.'],
+      };
+    case 'not-listed-this-side':
+      return {
+        color: SpotOnColors.gray,
+        headline: `No street cleaning listed for ${sideName(status.side)}`,
+        details: [
+          `${status.otherSide ? `The ${status.otherSide.toLowerCase()} side` : 'The other side'} does have cleaning. Make sure the side shown above is the side you parked on.`,
+        ],
+      };
+    case 'no-data':
+      return {
+        color: SpotOnColors.gray,
+        headline: '❔ No street cleaning data for this street',
+        details: ['Check the posted signs before leaving your car.'],
+      };
+  }
+}
+
+function StreetCleaningCard({ status }: { status: CleaningStatus }) {
+  const view = cleaningView(status);
   return (
-    <View style={[styles.card, { borderColor: urgency.color }]}>
+    <View style={[styles.card, { borderColor: view.color }]}>
       <Text style={styles.cardLabel}>STREET CLEANING</Text>
-      <Text style={[styles.urgencyText, { color: urgency.color }]}>
-        {urgency.emoji} {urgency.label}
+      <Text style={[styles.urgencyText, { color: view.color === SpotOnColors.gray ? SpotOnColors.navyMuted : view.color }]}>
+        {view.headline}
       </Text>
+      {view.details.map((line) => (
+        <Text key={line} style={styles.detailText}>
+          {line}
+        </Text>
+      ))}
     </View>
   );
 }
@@ -122,7 +189,8 @@ function showStreetPicker(candidates: string[], onSelect: (name: string) => void
 }
 
 export default function HereScreen() {
-  const { state, data, coords, street, lowAccuracy, error, refresh, selectStreet, selectSide } = useHere();
+  const { state, data, coords, street, lowAccuracy, usingTestLocation, error, refresh, selectStreet, selectSide } =
+    useHere();
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -148,6 +216,9 @@ export default function HereScreen() {
 
       {state === 'ready' && data && coords && (
         <ScrollView contentContainerStyle={styles.content}>
+          {usingTestLocation && (
+            <Text style={styles.testBanner}>{'TEST LOCATION (EXPO_PUBLIC_TEST_LOCATION) — not your real GPS'}</Text>
+          )}
           <MapThumbnail coords={coords} data={data} />
 
           <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
@@ -175,7 +246,7 @@ export default function HereScreen() {
           )}
 
           <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-          <StreetCleaningCard sweeping={data.sweeping} />
+          <StreetCleaningCard status={cleaningStatus(data)} />
           <StreetGradeCard />
 
           <Pressable style={styles.refreshButton} onPress={refresh}>
@@ -226,6 +297,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.5,
+  },
+  testBanner: {
+    backgroundColor: SpotOnColors.orange,
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 6,
+    borderRadius: 8,
+    overflow: 'hidden',
   },
   sideRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   sideText: { color: SpotOnColors.navyMuted, fontSize: 15, fontWeight: '600' },

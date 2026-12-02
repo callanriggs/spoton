@@ -3,7 +3,12 @@ import type { RegulationRow } from '@/lib/api';
 export type PermitBadge =
   | { kind: 'permit'; areas: string[]; timeLimit: TimeLimit | null }
   | { kind: 'time-limit'; timeLimit: TimeLimit }
-  | { kind: 'none' };
+  /** Regulations exist here, but none is a permit area or a time limit. */
+  | { kind: 'none' }
+  /** No regulation on record for this spot at all. Many unregulated blocks really are
+   * free parking, but this is also what a gap in the data looks like, so it must not
+   * read as a confident "no permit required". */
+  | { kind: 'no-data' };
 
 export interface TimeLimit {
   /** "2 HR", "30 MIN" */
@@ -50,6 +55,8 @@ function timeLimitOf(row: RegulationRow): TimeLimit | null {
  * there's a time limit but no permit area. `regulations` are nearest first and
  * already limited to the user's side of the block. */
 export function getPermitBadge(regulations: RegulationRow[]): PermitBadge {
+  if (regulations.length === 0) return { kind: 'no-data' };
+
   const permitRow = regulations.find((r) => permitAreas(r).length > 0);
   if (permitRow) {
     return { kind: 'permit', areas: permitAreas(permitRow), timeLimit: timeLimitOf(permitRow) };

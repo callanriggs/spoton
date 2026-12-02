@@ -1,0 +1,134 @@
+import { describe, expect, it } from '@jest/globals';
+
+import type { NearbyResponse, SweepingRow } from '@/lib/api';
+import { cleaningStatus, describeSchedule, formatHour, formatShortDate, nextSweeping } from '@/lib/street-cleaning';
+
+// December 2026: Tuesdays are the 1st, 8th, 15th, 22nd and 29th.
+const at = (day: number, hour = 7, minute = 0) => new Date(2026, 11, day, hour, minute);
+
+function row(overrides: Partial<SweepingRow>): SweepingRow {
+  return {
+    cnn: '1',
+    corridor: 'Chestnut St',
+    limits: 'Van Ness Ave - Franklin St',
+    cnnrightleft: 'R',
+    blockside: 'North',
+    fullname: 'Tuesday',
+    weekday: 'Tues',
+    fromhour: '9',
+    tohour: '11',
+    week1: '1',
+    week2: '1',
+    week3: '1',
+    week4: '1',
+    week5: '1',
+    line: { type: 'LineString', coordinates: [] },
+    ...overrides,
+  };
+}
+
+function response(overrides: Partial<NearbyResponse>): NearbyResponse {
+  return {
+    corridor: 'Chestnut St',
+    cnn: '1',
+    side: 'R',
+    blockside: 'North',
+    other_side: { side: 'L', blockside: 'South' },
+    sweeping: [],
+    regulations: [],
+    meters: [],
+    candidates: ['Chestnut St'],
+    ...overrides,
+  };
+}
+
+const firstAndThirdTuesday = row({ fullname: 'Tue 1st & 3rd', week2: '0', week4: '0', week5: '0' });
+
+describe('nextSweeping', () => {
+  it('finds later today when the window has not started', () => {
+    const next = nextSweeping([row({})], at(8, 7));
+    expect(next).toMatchObject({ daysUntil: 0, inProgress: false });
+  });
+
+  it('reports a window in progress', () => {
+    expect(nextSweeping([row({})], at(8, 10, 30))).toMatchObject({ daysUntil: 0, inProgress: true });
+  });
+
+  it('skips today once the window has closed', () => {
+    expect(nextSweeping([row({})], at(8, 11))?.daysUntil).toBe(7);
+  });
+
+  it('respects which weeks of the month are swept', () => {
+    // From Wed Dec 2: the 2nd Tuesday (Dec 8) isn't swept; the 3rd (Dec 15) is.
+    const next = nextSweeping([firstAndThirdTuesday], at(2));
+    expect(next?.daysUntil).toBe(13);
+    expect(next?.date.getDate()).toBe(15);
+  });
+
+  it('counts the 5th occurrence of a weekday', () => {
+    const fifthOnly = row({ week1: '0', week2: '0', week3: '0', week4: '0', week5: '1' });
+    expect(nextSweeping([fifthOnly], at(23))?.date.getDate()).toBe(29);
+  });
+
+  it('picks the earliest window when a day has several', () => {
+    const next = nextSweeping([row({ fromhour: '12', tohour: '14' }), row({ fromhour: '6', tohour: '8' })], at(8, 5));
+    expect(next?.row.fromhour).toBe('6');
+  });
+
+  it('ignores holiday-only rows', () => {
+    expect(nextSweeping([row({ weekday: 'Holiday', fullname: 'HOLIDAY' })], at(2))).toBeNull();
+  });
+});
+
+describe('cleaningStatus', () => {
+  it('is no-data when no block of the street was found', () => {
+    expect(cleaningStatus(response({ corridor: null, cnn: null, side: null, other_side: null }), at(2))).toEqual({
+      kind: 'no-data',
+    });
+  });
+
+  it('is not-listed-this-side when the block has no rows for this side', () => {
+    expect(cleaningStatus(response({ sweeping: [] }), at(2))).toEqual({
+      kind: 'not-listed-this-side',
+      side: 'North',
+      otherSide: 'South',
+    });
+  });
+
+  it('is no-upcoming when rows exist but give no date', () => {
+    const status = cleaningStatus(response({ sweeping: [row({ weekday: 'Holiday', fullname: 'HOLIDAY' })] }), at(2));
+    expect(status).toEqual({ kind: 'no-upcoming', schedule: ['Holidays · 9 AM–11 AM'] });
+  });
+
+  it('is scheduled with the date, window and full schedule', () => {
+    const status = cleaningStatus(response({ sweeping: [firstAndThirdTuesday] }), at(2));
+    expect(status).toMatchObject({
+      kind: 'scheduled',
+      daysUntil: 13,
+      window: '9 AM–11 AM',
+      inProgress: false,
+      schedule: ['Tue 1st & 3rd · 9 AM–11 AM'],
+    });
+  });
+});
+
+describe('describeSchedule', () => {
+  it('groups days sharing a window, in weekday order', () => {
+    const rows = [
+      row({ weekday: 'Thu', fullname: 'Thursday' }),
+      row({ weekday: 'Mon', fullname: 'Monday' }),
+      row({ weekday: 'Fri', fullname: 'Friday', fromhour: '0', tohour: '2' }),
+    ];
+    expect(describeSchedule(rows)).toEqual(['Monday, Thursday · 9 AM–11 AM', 'Friday · 12 AM–2 AM']);
+  });
+});
+
+describe('formatting', () => {
+  it('formats hours', () => {
+    expect([0, 9, 12, 13].map(formatHour)).toEqual(['12 AM', '9 AM', '12 PM', '1 PM']);
+  });
+
+  it('formats short dates', () => {
+    expect(formatShortDate(at(15))).toBe('Tue, Dec 15');
+  });
+});

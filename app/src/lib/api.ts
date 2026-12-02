@@ -1,7 +1,42 @@
-// This machine's LAN IP at the time this was built -- it can change (e.g. after a
-// router reboot). If the map stops loading data, check `ipconfig`/`ifconfig` on the
-// backend machine and update this.
-export const DEFAULT_BACKEND_URL = 'http://192.168.1.3:8001';
+import Constants from 'expo-constants';
+
+const BACKEND_PORT = 8001;
+
+/** Where the FastAPI server is. In order:
+ *  1. EXPO_PUBLIC_API_URL, if set (e.g. in app/.env.local) -- needed with `--tunnel`,
+ *     or once the server is hosted somewhere real.
+ *  2. The dev machine the app was loaded from: in development, Expo's hostUri is the
+ *     Metro server's LAN address (e.g. "192.168.1.3:8081"), and the API runs on the
+ *     same machine -- so this follows the PC's IP when the router hands out a new one.
+ *  3. localhost (web / simulator on the same machine). */
+function resolveBackendUrl(): string {
+  const explicit = process.env.EXPO_PUBLIC_API_URL;
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const host = Constants.expoConfig?.hostUri?.split(':')[0];
+  if (host) return `http://${host}:${BACKEND_PORT}`;
+  return `http://localhost:${BACKEND_PORT}`;
+}
+
+export const DEFAULT_BACKEND_URL = resolveBackendUrl();
+
+const REQUEST_TIMEOUT_MS = 15000;
+
+/** fetch with a timeout: an unreachable server on a LAN otherwise hangs on "Checking
+ * the rules here..." for a minute or more instead of showing an error. */
+async function fetchWithTimeout(url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } catch {
+    if (controller.signal.aborted) {
+      throw new Error(`Couldn't reach the SpotOn server at ${url.split('/').slice(0, 3).join('/')} (timed out).`);
+    }
+    throw new Error(`Couldn't reach the SpotOn server at ${url.split('/').slice(0, 3).join('/')}.`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface Bounds {
   minLat: number;
@@ -90,7 +125,7 @@ function boundsToQuery(bounds: Bounds): string {
 }
 
 async function getJson<T>(backendUrl: string, path: string, bounds: Bounds): Promise<T> {
-  const res = await fetch(`${backendUrl}${path}?${boundsToQuery(bounds)}`);
+  const res = await fetchWithTimeout(`${backendUrl}${path}?${boundsToQuery(bounds)}`);
   if (!res.ok) throw new Error(`${path} failed: HTTP ${res.status}`);
   return res.json();
 }
@@ -147,7 +182,7 @@ export async function fetchNearby(
   const params = new URLSearchParams({ lat: String(lat), lng: String(lng) });
   if (street) params.set('street', street);
   if (side) params.set('side', side);
-  const res = await fetch(`${backendUrl}/nearby?${params}`);
+  const res = await fetchWithTimeout(`${backendUrl}/nearby?${params}`);
   if (!res.ok) throw new Error(`/nearby failed: HTTP ${res.status}`);
   return res.json();
 }

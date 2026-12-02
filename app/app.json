@@ -36,7 +36,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "SpotOn uses your location to center the map on where you're parking."
+          "locationWhenInUsePermission": "SpotOn uses your location to look up the parking rules for the block you're on."
         }
       ]
     ],

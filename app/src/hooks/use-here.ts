@@ -11,6 +11,19 @@ const LOW_ACCURACY_THRESHOLD_M = 30;
 
 type Coords = { latitude: number; longitude: number };
 
+/** Development only: EXPO_PUBLIC_TEST_LOCATION="lat,lng" (e.g. in app/.env.local)
+ * replaces the GPS fix, to try known SF spots from anywhere. Ignored in release builds. */
+function testLocation(): Coords | null {
+  if (!__DEV__) return null;
+  const raw = process.env.EXPO_PUBLIC_TEST_LOCATION;
+  if (!raw) return null;
+  const [latitude, longitude] = raw.split(',').map((part) => Number(part.trim()));
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { latitude, longitude };
+}
+
+const TEST_LOCATION = testLocation();
+
 /** Drives the main "Here" screen: get the phone's current GPS position, then ask the
  * backend what rules apply right there. No map interaction required.
  *
@@ -58,6 +71,13 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     if (status !== 'granted') {
       setError('Location access is needed to tell you the rules for where you are.');
       setState('error');
+      return;
+    }
+
+    if (TEST_LOCATION) {
+      setAccuracyMeters(null);
+      setCoords(TEST_LOCATION);
+      await loadNearby(TEST_LOCATION.latitude, TEST_LOCATION.longitude);
       return;
     }
 
@@ -111,5 +131,17 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
 
   const lowAccuracy = accuracyMeters !== null && accuracyMeters > LOW_ACCURACY_THRESHOLD_M;
 
-  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh, selectStreet, selectSide };
+  return {
+    state,
+    data,
+    coords,
+    street,
+    accuracyMeters,
+    lowAccuracy,
+    usingTestLocation: TEST_LOCATION !== null,
+    error,
+    refresh,
+    selectStreet,
+    selectSide,
+  };
 }
