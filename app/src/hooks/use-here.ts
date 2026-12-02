@@ -1,7 +1,7 @@
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useState } from 'react';
 
-import { type BlockSide, DEFAULT_BACKEND_URL, fetchNearby, type NearbyResponse } from '@/lib/api';
+import { DEFAULT_BACKEND_URL, fetchNearby, type NearbyResponse, type SideRequest } from '@/lib/api';
 
 export type HereState = 'requesting-permission' | 'locating' | 'loading' | 'ready' | 'error';
 
@@ -43,7 +43,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   /** `streetOverride` / `side` are the user's manual corrections; without a street
    * override, the device's reverse geocode supplies the street hint. */
   const loadNearby = useCallback(
-    async (latitude: number, longitude: number, streetOverride?: string | null, side?: BlockSide | null) => {
+    async (latitude: number, longitude: number, streetOverride?: string | null, side?: SideRequest | null) => {
       setState('loading');
       setError(null);
       try {
@@ -127,7 +127,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   /** Manual override for which side of the street the user is on: GPS is often only
    * good to 5-10m, about half a street's width. Keeps the current street. */
   const selectSide = useCallback(
-    (side: BlockSide) => {
+    (side: SideRequest) => {
       if (!coords) return;
       loadNearby(coords.latitude, coords.longitude, street, side);
     },

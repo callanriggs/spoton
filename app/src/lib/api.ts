@@ -144,6 +144,12 @@ export function fetchMeters(backendUrl: string, bounds: Bounds): Promise<MeterRo
 
 export type BlockSide = 'L' | 'R';
 
+/** What the app sends to pick a side: a compass label from `other_side.blockside`
+ * ("West"), or failing that 'L'/'R'. The compass label matters on divided streets like
+ * Van Ness, where the other side of one roadway's line is the median and the server
+ * has to cross to the other roadway's line to find the west curb. */
+export type SideRequest = BlockSide | string;
+
 export interface NearbyResponse {
   corridor: string | null;
   cnn: string | null;
@@ -188,7 +194,7 @@ export async function fetchNearby(
   lat: number,
   lng: number,
   street?: string | null,
-  side?: BlockSide | null,
+  side?: SideRequest | null,
 ): Promise<NearbyResponse> {
   const params = new URLSearchParams({ lat: String(lat), lng: String(lng) });
   if (street) params.set('street', street);

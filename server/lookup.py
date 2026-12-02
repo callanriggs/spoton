@@ -6,7 +6,15 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from server.geo import LocalProjection, _nearest_on_lines, _project_lines, nearest_hits, nearest_matches, side_of_line
+from server.geo import (
+    LocalProjection,
+    _nearest_on_lines,
+    _project_lines,
+    nearest_hits,
+    nearest_matches,
+    nearest_on_geometry,
+    side_of_line,
+)
 from server.streets import normalize_street_name
 
 # How far (meters) a rule's geometry can be from the user's point and still count as
@@ -21,6 +29,11 @@ METER_MAX_M = 30
 # parallel to it (which rules out the cross street's regulations at a corner).
 REGULATION_CURB_MAX_M = 25
 REGULATION_MIN_PARALLEL = math.cos(math.radians(30))
+# Searches for a block's curbs start from the point on its centerline beside the user,
+# but at least this far inside the block: centerlines end at the intersection center,
+# where the next block's curbs (same street, same side, other rules) are as close as
+# this block's own.
+BLOCK_INSET_M = 15
 
 # A block's centerline runs intersection to intersection. A point more than this far
 # past either end is on the next block -- which, if it has no line of its own, is a
@@ -75,13 +88,52 @@ def _blockside_label(block_rows: list[dict], side: str) -> str | None:
     return None
 
 
+def _beside_on_block(lat: float, lng: float, line: dict) -> tuple[float, float]:
+    """(lat, lng) of the point on a block's centerline beside the user, kept at least
+    BLOCK_INSET_M inside the block (its midpoint, on a block shorter than twice that).
+
+    Curb searches start here rather than at the user, who after a street pick can be
+    40m+ away on the cross street -- where the cross street's curbs pass closest and,
+    on a divided street, the far roadway's nearest point is the corner vertex both
+    roadways jog into."""
+    proj = LocalProjection(lat, lng)
+    points = [pt for part in _project_lines(proj, line) for pt in part]
+    segments = list(zip(points, points[1:]))
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in segments]
+    total = sum(lengths)
+    if total == 0:
+        return proj.unproject(*points[0])
+    # Distance along the line of the user's foot.
+    best, along, walked = None, 0.0, 0.0
+    for (a, b), length in zip(segments, lengths):
+        if length:
+            t = max(0.0, min(1.0, (-a[0] * (b[0] - a[0]) - a[1] * (b[1] - a[1])) / length**2))
+            fx, fy = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+            d = math.hypot(fx, fy)
+            if best is None or d < best:
+                best, along = d, walked + t * length
+        walked += length
+    inset = min(BLOCK_INSET_M, total / 2)
+    along = max(inset, min(total - inset, along))
+    for (a, b), length in zip(segments, lengths):
+        if along <= length and length:
+            t = along / length
+            return proj.unproject(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+        along -= length
+    return proj.unproject(*points[-1])
+
+
 def _regulations_on_block_side(
     data: Datasets, lat: float, lng: float, anchor_line: dict, side: str
 ) -> list[dict]:
     """Regulations that run along the matched block on the user's side of it, nearest
-    to the user first."""
+    to the user first.
+
+    Searched from the block's centerline beside the user (see _beside_on_block)."""
+    lat, lng = _beside_on_block(lat, lng, anchor_line)
     proj = LocalProjection(lat, lng)
     anchor = _project_lines(proj, anchor_line)
+    block_dir = _overall_direction(proj, anchor_line)
     want_side = 1 if side == "L" else -1
     result = []
     for distance, row in nearest_matches(data.regulations, "shape", lat, lng, REGULATION_MAX_M):
@@ -93,8 +145,12 @@ def _regulations_on_block_side(
         on_anchor = _nearest_on_lines(reg_hit.foot, anchor)
         if not on_anchor or on_anchor.distance_m > REGULATION_CURB_MAX_M:
             continue
-        parallel = abs(
-            reg_hit.direction[0] * on_anchor.direction[0] + reg_hit.direction[1] * on_anchor.direction[1]
+        # Parallel to the block where it passes, or to the block overall: divided
+        # streets' roadway lines jog diagonally into the shared corner vertex, so right
+        # at a corner the local direction is 40 degrees off the curb's.
+        parallel = max(
+            abs(reg_hit.direction[0] * d[0] + reg_hit.direction[1] * d[1])
+            for d in (on_anchor.direction, block_dir)
         )
         if parallel < REGULATION_MIN_PARALLEL:
             continue
@@ -113,6 +169,78 @@ CURB_PAIR_MIN_M = 4
 CURB_PAIR_MAX_M = 40
 
 _COMPASS = ["East", "NorthEast", "North", "NorthWest", "West", "SouthWest", "South", "SouthEast"]
+
+
+def _compass_vector(label: str | None) -> tuple[float, float] | None:
+    """Unit vector (east, north) for a blockside label like "West" or "NorthEast"."""
+    if label not in _COMPASS:
+        return None
+    angle = math.radians(_COMPASS.index(label) * 45)
+    return (math.cos(angle), math.sin(angle))
+
+
+def _overall_direction(proj: LocalProjection, line: dict) -> tuple[float, float]:
+    """Unit direction from a line's first vertex to its last. Used instead of the local
+    segment direction to compare roadways: near an intersection, a divided street's
+    roadway lines bend toward the shared corner vertex in opposite directions."""
+    lines = _project_lines(proj, line)
+    if not lines or len(lines[0]) < 2:
+        return (0.0, 0.0)
+    (ax, ay), (bx, by) = lines[0][0], lines[-1][-1]
+    length = math.hypot(bx - ax, by - ay) or 1.0
+    return ((bx - ax) / length, (by - ay) / length)
+
+
+def _block_on_side(
+    data: Datasets, lat: float, lng: float, block: dict, direction: tuple[float, float]
+) -> tuple[dict, str, float]:
+    """The block line and side ('L'/'R') for the curb of `block`'s street that lies in
+    `direction` from the user, plus how far (m) that line sits from `block`'s line in
+    that direction.
+
+    On an ordinary street that's just `block`'s other side. On a divided street (Van
+    Ness, Sloat, ...) each roadway has its own centerline whose inner side is the
+    median, so "the west side" means the *other* roadway's outer side. Candidates are
+    the same street's lines the user is alongside and parallel to `block`; the best is
+    the one whose side facing `direction` is a real curb (has sweeping rows) rather
+    than a median, then the one the user is squarely beside (not in the slack past an
+    end, which is the next block), then the one farthest in that direction.
+
+    Candidates are measured from `block`'s centerline beside the user (see
+    _beside_on_block), not from the user."""
+    lat, lng = _beside_on_block(lat, lng, block["line"])
+    proj = LocalProjection(lat, lng)
+    block_hit = _nearest_on_lines((0.0, 0.0), _project_lines(proj, block["line"]))
+    block_dir = _overall_direction(proj, block["line"])
+    street = normalize_street_name(block["corridor"])
+
+    def facing_side(row: dict) -> str:
+        ux, uy = _overall_direction(proj, row["line"])
+        return "L" if (-uy * direction[0] + ux * direction[1]) > 0 else "R"
+
+    def has_rows(row: dict, side: str) -> bool:
+        return any(r.get("cnnrightleft") == side for r in data.sweeping_by_cnn.get(row["cnn"], []))
+
+    best_key, best = None, (block, facing_side(block), 0.0)
+    seen = set()
+    for hit, row in nearest_hits(data.sweeping, "line", lat, lng, SWEEPING_MAX_M):
+        if row["cnn"] in seen or hit.beyond_end_m > BLOCK_END_SLACK_M:
+            continue
+        seen.add(row["cnn"])
+        if normalize_street_name(row["corridor"]) != street:
+            continue
+        row_dir = _overall_direction(proj, row["line"])
+        if abs(row_dir[0] * block_dir[0] + row_dir[1] * block_dir[1]) < REGULATION_MIN_PARALLEL:
+            continue
+        offset = (hit.foot[0] - block_hit.foot[0]) * direction[0] + (hit.foot[1] - block_hit.foot[1]) * direction[1]
+        if row["cnn"] != block["cnn"] and offset < -CURB_PAIR_MIN_M:
+            continue  # a roadway on the *other* side of this one
+        side = facing_side(row)
+        key = (has_rows(row, side), hit.beyond_end_m == 0, offset)
+        if best_key is None or key > best_key:
+            best_key, best = key, (row, side, offset)
+    return best
+
 
 
 def _compass_label(dx: float, dy: float) -> str:
@@ -165,8 +293,12 @@ def _curb_sides(data: Datasets, lat: float, lng: float, side: str | None) -> dic
         cross = ux * (point[1] - cy) - uy * (point[0] - cx)
         return (cross > 0) - (cross < 0)
 
+    direction = _compass_vector(side)
     if side in ("L", "R"):
         want = 1 if side == "L" else -1
+    elif direction:
+        # The side of the street's middle that lies in the requested direction.
+        want = 1 if (-uy * direction[0] + ux * direction[1]) > 0 else -1
     else:
         # The user (0, 0) is nearest the first curb; if they're exactly mid-street,
         # that curb is still the best guess.
@@ -202,8 +334,11 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
     nearby, the answer is "no data", never a different street's data under this
     street's name.
 
-    `side` ('L'/'R') overrides which side of the block the user is on. Otherwise it's
-    worked out from which side of the centerline the point falls."""
+    `side` overrides which side of the street the user is on: a compass label from a
+    previous answer's `other_side.blockside` ("West"), or 'L'/'R' relative to the
+    block's line. A compass label is what the app sends, because on a divided street
+    the other side of one roadway's line is the median, not the far curb. Otherwise
+    the side is worked out from which side of the centerline the point falls."""
     sweep_hits = nearest_hits(data.sweeping, "line", lat, lng, SWEEPING_MAX_M)
     # Blocks the point is actually alongside -- not just near one of their ends.
     on_block = [(hit, row) for hit, row in sweep_hits if hit.beyond_end_m <= BLOCK_END_SLACK_M]
@@ -231,6 +366,9 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
     corridor = cnn = chosen_side = blockside = line = None
     other_side = None
     sweeping_result: list[dict] = []
+    direction = _compass_vector(side)
+    if nearest and direction:
+        nearest, side, _ = _block_on_side(data, lat, lng, nearest, direction)
     if nearest:
         cnn, corridor, line = nearest["cnn"], nearest["corridor"], nearest["line"]
         block_rows = data.sweeping_by_cnn.get(cnn, [])
@@ -240,6 +378,16 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
             # Exactly on the centerline is rare and GPS can't tell anyway; pick the side
             # the nearest row is on and let the user flip it.
             chosen_side = side_of_line(lat, lng, nearest["line"]) or nearest.get("cnnrightleft") or "R"
+        if side is None and not any(r.get("cnnrightleft") == chosen_side for r in block_rows):
+            # Detected on a side with no sweeping. If that side faces another roadway of
+            # the same street, it's a divided street's median (GPS drift put the point
+            # there) -- nobody parks in the median, so take this roadway's curb side.
+            hit = nearest_on_geometry(lat, lng, nearest["line"])
+            if hit and hit.side:
+                toward = (-hit.direction[1] * hit.side, hit.direction[0] * hit.side)
+                across, _, offset = _block_on_side(data, lat, lng, nearest, toward)
+                if across["cnn"] != cnn and offset > CURB_PAIR_MIN_M:
+                    chosen_side = "L" if chosen_side == "R" else "R"
         sweeping_result = [r for r in block_rows if r.get("cnnrightleft") == chosen_side]
         blockside = _blockside_label(block_rows, chosen_side)
         flipped = "L" if chosen_side == "R" else "R"

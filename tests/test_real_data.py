@@ -106,6 +106,85 @@ def test_chestnut_van_ness_to_polk_permit_areas_by_side(data, frac):
     assert areas(flipped["regulations"][0]) == ["A", "K", "M"]
 
 
+# Van Ness's two roadway centerlines, Lombard to Francisco (DataSF cnns).
+VAN_NESS_WEST_ROADWAYS = ("13170101", "13171101")
+VAN_NESS_EAST_ROADWAYS = ("13170201", "13171201")
+
+
+def _van_ness_curb(data, lat, roadways, outward_m):
+    """A point at this latitude on one Van Ness roadway, pushed outward to its curb."""
+    for cnn in roadways:
+        coords = data.sweeping_by_cnn[cnn][0]["line"]["coordinates"]
+        for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+            if min(y1, y2) <= lat <= max(y1, y2) and y1 != y2:
+                lng = x1 + (x2 - x1) * (lat - y1) / (y2 - y1)
+                return lat, lng + outward_m / (111195 * math.cos(math.radians(lat)))
+    raise AssertionError(f"no roadway at {lat}")
+
+
+# Lombard is at 37.80130, Chestnut at 37.80228: these include the spots that failed
+# on device (just north of Lombard; inside the Chestnut intersection).
+VAN_NESS_WALK = [(37.80135, ("A", "K")), (37.80180, ("A", "K")), (37.80225, ("A", "K")),
+                 (37.80243, ("A", "M")), (37.80279, ("A", "M")), (37.80315, ("A", "M"))]
+
+
+@pytest.mark.parametrize("lat, areas", VAN_NESS_WALK)
+def test_van_ness_switch_to_west_crosses_the_median(data, lat, areas):
+    # Reported: switching to the west side of Van Ness showed no permit and no
+    # cleaning -- first the east roadway's median side, then (near Lombard) the next
+    # block south. It must match standing on the west curb.
+    point = _van_ness_curb(data, lat, VAN_NESS_EAST_ROADWAYS, 9)
+    east = lookup(data, *point, street="Van Ness Avenue")
+    assert east["blockside"] == "East"
+    west = lookup(data, *point, street="Van Ness Avenue", side=east["other_side"]["blockside"])
+    assert west["cnn"] in VAN_NESS_WEST_ROADWAYS
+    assert west["blockside"] == "West"
+    assert {row["weekday"] for row in west["sweeping"]} == {"Mon"}
+    assert (west["regulations"][0]["rpparea1"], west["regulations"][0]["rpparea2"]) == areas
+
+
+# Going the other way, 37.80225 is skipped: it's inside the Chestnut intersection (3.5m
+# from its center), where both blocks' lines meet and no one parks. 37.80212 is the
+# first curb position south of it.
+VAN_NESS_WALK_PARKABLE = [(lat, areas) for lat, areas in VAN_NESS_WALK if lat != 37.80225] + [(37.80212, ("A", "K"))]
+
+
+@pytest.mark.parametrize("lat, areas", VAN_NESS_WALK_PARKABLE)
+def test_van_ness_switch_to_east_crosses_the_median(data, lat, areas):
+    point = _van_ness_curb(data, lat, VAN_NESS_WEST_ROADWAYS, -9)
+    west = lookup(data, *point, street="Van Ness Avenue")
+    assert west["blockside"] == "West"
+    east = lookup(data, *point, street="Van Ness Avenue", side=west["other_side"]["blockside"])
+    assert east["cnn"] in VAN_NESS_EAST_ROADWAYS
+    assert east["blockside"] == "East"
+    assert {row["weekday"] for row in east["sweeping"]} == {"Thu"}
+    assert (east["regulations"][0]["rpparea1"], east["regulations"][0]["rpparea2"]) == areas
+
+
+# Reported on device: located on Chestnut just east of Van Ness, picked "Van Ness" from
+# the street list (east side: correct), then "Switch to west side": no permit. From
+# 25-50m away on the cross street, the far roadway and the block's curbs were measured
+# from the user instead of from the block.
+# East roadway -> (its west twin, the block's permit areas).
+VAN_NESS_BLOCKS = {"13170201": ("13170101", ("A", "K")), "13171201": ("13171101", ("A", "M"))}
+
+
+@pytest.mark.parametrize("lng", [-122.4246, -122.4244, -122.4242, -122.4240])
+@pytest.mark.parametrize("lat", [37.80222, 37.80236], ids=["south", "north"])
+def test_van_ness_picked_from_chestnut_then_switched_west(data, lat, lng):
+    # A point this close to Chestnut can match either Van Ness block; either way the
+    # west side must be that same block's west curb.
+    east = lookup(data, lat, lng, street="Van Ness Avenue")
+    assert east["blockside"] == "East"
+    west_cnn, areas = VAN_NESS_BLOCKS[east["cnn"]]
+    assert (east["regulations"][0]["rpparea1"], east["regulations"][0]["rpparea2"]) == areas
+    west = lookup(data, lat, lng, street="Van Ness Avenue", side=east["other_side"]["blockside"])
+    assert west["cnn"] == west_cnn
+    assert west["blockside"] == "West"
+    assert {row["weekday"] for row in west["sweeping"]} == {"Mon"}
+    assert (west["regulations"][0]["rpparea1"], west["regulations"][0]["rpparea2"]) == areas
+
+
 def test_chestnut_hint_on_van_ness_returns_no_sweeping(data):
     # Commit a1cc84b: a hint with no nearby match must not borrow another street's data.
     result = lookup(data, *offset(LOMBARD_VAN_NESS, 3, 30), street="Chestnut Street")

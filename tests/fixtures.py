@@ -66,6 +66,21 @@ def sweeping_rows():
     ]
 
 
+# Grand Ave: a divided street running north, two roadway centerlines 18m apart (like
+# Van Ness). Each roadway only has rows for its outer (curb) side; its inner side is
+# the median.
+GRAND_X = 3000
+GRAND_WEST = line((GRAND_X - 9, 0), (GRAND_X - 9, 200))  # northbound digitized: left = West
+GRAND_EAST = line((GRAND_X + 9, 0), (GRAND_X + 9, 200))  # left = West (the median), right = East
+
+
+def divided_street_rows():
+    return [
+        sweep_row("900", "Grand Ave", "L", "West", "Mon", GRAND_WEST),
+        sweep_row("901", "Grand Ave", "R", "East", "Thu", GRAND_EAST),
+    ]
+
+
 MAPLE_Y = 1000  # Maple St: a block with regulations but no sweeping line at all
 
 

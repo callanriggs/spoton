@@ -251,7 +251,7 @@ export default function HereScreen() {
               <View style={styles.sideRow}>
                 <Text style={styles.sideText}>{sideLabel(data.blockside)}</Text>
                 {data.other_side && (
-                  <Pressable onPress={() => selectSide(data.other_side!.side)} hitSlop={8}>
+                  <Pressable onPress={() => selectSide(data.other_side!.blockside ?? data.other_side!.side)} hitSlop={8}>
                     <Text style={styles.fixLink}>
                       {data.other_side.blockside ? `Switch to ${data.other_side.blockside.toLowerCase()} side` : 'Switch side'}
                     </Text>

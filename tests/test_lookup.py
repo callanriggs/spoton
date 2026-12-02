@@ -1,7 +1,7 @@
 import pytest
 
 from server.lookup import Datasets, lookup
-from tests.fixtures import ELM, MAPLE_Y, ll, regulation_rows, sweep_row, sweeping_rows
+from tests.fixtures import ELM, GRAND_X, MAPLE_Y, divided_street_rows, ll, regulation_rows, sweep_row, sweeping_rows
 
 
 @pytest.fixture
@@ -115,6 +115,38 @@ class TestCoverage:
         assert lookup(data, *ll(5000, 5000))["sweeping_coverage"] == "not_found"
 
 
+class TestDividedStreet:
+    """Van Ness-style streets: one centerline per roadway, a median between."""
+
+    @pytest.fixture
+    def grand(self):
+        return Datasets(sweeping=divided_street_rows(), regulations=[], meters=[])
+
+    def test_each_curb_is_detected(self, grand):
+        east = lookup(grand, *ll(GRAND_X + 17, 100), street="Grand Avenue")
+        west = lookup(grand, *ll(GRAND_X - 17, 100), street="Grand Avenue")
+        assert (east["cnn"], east["blockside"], weekdays(east)) == ("901", "East", ["Thu"])
+        assert (west["cnn"], west["blockside"], weekdays(west)) == ("900", "West", ["Mon"])
+
+    def test_switching_crosses_the_median(self, grand):
+        point = ll(GRAND_X + 17, 100)  # standing on the east curb
+        east = lookup(grand, *point, street="Grand Avenue")
+        assert east["other_side"]["blockside"] == "West"
+        west = lookup(grand, *point, street="Grand Avenue", side="West")
+        assert (west["cnn"], west["blockside"], weekdays(west)) == ("900", "West", ["Mon"])
+        back = lookup(grand, *point, street="Grand Avenue", side=west["other_side"]["blockside"])
+        assert (back["cnn"], back["blockside"], weekdays(back)) == ("901", "East", ["Thu"])
+
+    def test_gps_in_the_median_snaps_to_the_nearer_curb(self, grand):
+        # 3m east of the middle: nearest is the east roadway, on its median side.
+        result = lookup(grand, *ll(GRAND_X + 3, 100), street="Grand Avenue")
+        assert (result["cnn"], result["blockside"], weekdays(result)) == ("901", "East", ["Thu"])
+
+    def test_compass_side_on_an_ordinary_street(self, data):
+        result = lookup(data, *ll(100, 6), street="Elm Street", side="South")
+        assert (result["blockside"], weekdays(result)) == ("South", ["Tues"])
+
+
 class TestCurbSides:
     """Blocks with no sweeping line: the side comes from the two curbs' regulations."""
 
@@ -132,6 +164,8 @@ class TestCurbSides:
 
     def test_switching_side_switches_curb(self, data):
         north = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street")
+        by_label = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street", side=north["other_side"]["blockside"])
+        assert reg_ids(by_label) == ["maple-south"]
         flipped = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street", side=north["other_side"]["side"])
         assert reg_ids(flipped) == ["maple-south"]
         assert flipped["blockside"] == "South"

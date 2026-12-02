@@ -81,8 +81,11 @@ def health():
     }
 
 
+SideParam = Literal["L", "R", "North", "NorthEast", "East", "SouthEast", "South", "SouthWest", "West", "NorthWest"]
+
+
 @app.get("/nearby")
-def nearby(lat: float, lng: float, street: str | None = None, side: Literal["L", "R"] | None = None):
+def nearby(lat: float, lng: float, street: str | None = None, side: SideParam | None = None):
     """Every rule that applies at this point -- see server/lookup.py. `street` is the
     client's reverse-geocoded street name (or the user's manual pick); `side` is the
     user's manual pick of which side of the block they're on."""

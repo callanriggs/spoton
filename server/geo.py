@@ -38,6 +38,10 @@ class LocalProjection:
     def project(self, lat: float, lng: float) -> Point:
         return ((lng - self.lng0) * self.m_per_deg_lng, (lat - self.lat0) * _M_PER_DEG_LAT)
 
+    def unproject(self, x: float, y: float) -> tuple[float, float]:
+        """(lat, lng) of a projected point."""
+        return (self.lat0 + y / _M_PER_DEG_LAT, self.lng0 + x / self.m_per_deg_lng)
+
 
 def geometry_lines(geometry: dict | None) -> list[list[tuple[float, float]]]:
     """Every polyline in a GeoJSON Point/LineString/MultiLineString, as lists of
