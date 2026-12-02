@@ -104,7 +104,11 @@ def nearby(lat: float, lng: float, street: str | None = None):
         name_matches = [pair for pair in sweep_hits if normalize_street_name(pair[1]["corridor"]) == hint]
         if name_matches:
             nearest = name_matches[0][1]
-    if nearest is None and sweep_hits:
+        # A hint that doesn't match anything nearby means "no sweeping data for this
+        # confirmed street", not "fall back to whichever different street is nearest
+        # by raw distance" -- that would silently attach the wrong street's schedule
+        # under the right street's name, which is worse than just showing no data.
+    elif sweep_hits:
         nearest = sweep_hits[0][1]
 
     corridor = None
@@ -132,8 +136,9 @@ def nearby(lat: float, lng: float, street: str | None = None):
     meter_hits = nearest_matches(meters, "shape", lat, lng, METER_MAX_M)
     if street:
         hint = normalize_street_name(street)
-        meter_name_matches = [pair for pair in meter_hits if normalize_street_name(pair[1]["street_name"]) == hint]
-        meter_result = [row for _, row in (meter_name_matches or meter_hits)]
+        meter_result = [
+            row for _, row in meter_hits if normalize_street_name(row["street_name"]) == hint
+        ]
     else:
         meter_result = [row for _, row in meter_hits]
 
