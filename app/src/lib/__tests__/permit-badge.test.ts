@@ -16,12 +16,23 @@ describe('getPermitBadge', () => {
 
   it("treats 'N' as RPP Area N, not as 'no'", () => {
     const badge = getPermitBadge([reg({ rpparea1: 'N', hrlimit: '2', days: 'M-F', from_time: '9am', to_time: '6pm' })]);
-    expect(badge).toEqual({ kind: 'permit', areas: ['N'], timeLimit: { label: '2 HR', when: 'M-F 9am-6pm' } });
+    expect(badge).toEqual({
+      kind: 'permit',
+      area: 'N',
+      alsoAccepted: [],
+      timeLimit: { label: '2 HR', when: 'M-F 9am-6pm' },
+    });
   });
 
-  it('lists every area on a multi-area block', () => {
+  it('keeps the primary area separate from also-accepted ones', () => {
+    // Chestnut St by Van Ness: rpparea1 A, rpparea2 M -- the sign is Area A.
+    expect(getPermitBadge([reg({ rpparea1: 'A', rpparea2: 'M' })])).toMatchObject({
+      kind: 'permit',
+      area: 'A',
+      alsoAccepted: ['M'],
+    });
     const badge = getPermitBadge([reg({ rpparea1: 'C', rpparea2: 'K', rpparea3: '0' })]);
-    expect(badge).toMatchObject({ kind: 'permit', areas: ['C', 'K'] });
+    expect(badge).toMatchObject({ kind: 'permit', area: 'C', alsoAccepted: ['K'] });
   });
 
   it('shows a plain time limit when there is no permit area', () => {

@@ -114,11 +114,11 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
     elif sweep_hits:
         nearest = sweep_hits[0][1]
 
-    corridor = cnn = chosen_side = blockside = None
+    corridor = cnn = chosen_side = blockside = line = None
     other_side = None
     sweeping_result: list[dict] = []
     if nearest:
-        cnn, corridor = nearest["cnn"], nearest["corridor"]
+        cnn, corridor, line = nearest["cnn"], nearest["corridor"], nearest["line"]
         block_rows = data.sweeping_by_cnn.get(cnn, [])
         if side in ("L", "R"):
             chosen_side = side
@@ -154,10 +154,17 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
             candidates.append(row["corridor"])
         if len(candidates) >= CANDIDATE_LIMIT:
             break
+    # The street we're anchored to must always be offered, even if five closer ones
+    # crowded it out -- otherwise there's no way back to it from the picker.
+    if corridor and corridor not in candidates:
+        candidates.append(corridor)
 
     return {
         "corridor": corridor,
         "cnn": cnn,
+        # The matched block's centerline, for the map highlight -- present even when
+        # the user's side has no sweeping rows to take it from.
+        "line": line,
         "side": chosen_side,
         "blockside": blockside,
         "other_side": other_side,

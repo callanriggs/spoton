@@ -31,6 +31,7 @@ function response(overrides: Partial<NearbyResponse>): NearbyResponse {
   return {
     corridor: 'Chestnut St',
     cnn: '1',
+    line: { type: 'LineString', coordinates: [] },
     side: 'R',
     blockside: 'North',
     other_side: { side: 'L', blockside: 'South' },
@@ -82,7 +83,7 @@ describe('nextSweeping', () => {
 
 describe('cleaningStatus', () => {
   it('is no-data when no block of the street was found', () => {
-    expect(cleaningStatus(response({ corridor: null, cnn: null, side: null, other_side: null }), at(2))).toEqual({
+    expect(cleaningStatus(response({ corridor: null, cnn: null, line: null, side: null, other_side: null }), at(2))).toEqual({
       kind: 'no-data',
     });
   });

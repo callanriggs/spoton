@@ -1,7 +1,9 @@
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { StreetPicker } from '@/components/street-picker';
 import { SpotOnColors } from '@/constants/colors';
 import { useHere } from '@/hooks/use-here';
 import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
@@ -24,19 +26,29 @@ function MapThumbnail({
     longitudeDelta: THUMBNAIL_DELTA,
   };
 
-  // Highlight whichever geometry we actually matched -- the sweeping line if we have
-  // one (it best represents "this block"), otherwise the nearest regulation's shape.
-  const highlightSegments: { latitude: number; longitude: number }[][] = data.sweeping[0]
-    ? [lineStringToCoords(data.sweeping[0].line)]
+  // Highlight the block we matched, or failing that the nearest regulation's shape.
+  const highlightSegments: { latitude: number; longitude: number }[][] = data.line
+    ? [lineStringToCoords(data.line)]
     : data.regulations[0]
       ? multiLineStringToCoordsList(data.regulations[0].shape)
       : [];
+  const highlightKey = data.cnn ?? data.regulations[0]?.objectid ?? 'none';
+
+  const mapRef = useRef<MapView>(null);
 
   return (
     <View style={styles.mapContainer}>
       <MapView
+        // A new block gets a brand-new map: swapping the highlight Polyline inside a
+        // live map didn't reliably redraw on device (the old street stayed shown).
+        key={highlightKey}
+        ref={mapRef}
         style={styles.map}
         region={region}
+        // The native map can receive `region` before it has been laid out, ignore it,
+        // and fall back to its default whole-Bay-Area view -- and since the prop value
+        // then never changes, it's never re-sent. Re-apply it once the map is ready.
+        onMapReady={() => mapRef.current?.animateToRegion(region, 0)}
         scrollEnabled={false}
         zoomEnabled={false}
         rotateEnabled={false}
@@ -57,16 +69,17 @@ function PermitZoneCard({ badge }: { badge: PermitBadge }) {
       <Text style={styles.cardLabel}>PARKING PERMIT ZONE</Text>
       {badge.kind === 'permit' && (
         <>
-          <View style={styles.permitRow}>
-            {badge.areas.map((area) => (
-              <View key={area} style={styles.permitCircle}>
-                <Text style={styles.permitCircleText}>{area}</Text>
-              </View>
-            ))}
+          <View style={styles.permitCircle}>
+            <Text style={styles.permitCircleText}>{badge.area}</Text>
           </View>
           {badge.timeLimit && (
             <Text style={styles.detailText}>
-              {`${badge.timeLimit.label} limit${badge.timeLimit.when ? `, ${badge.timeLimit.when}` : ''}, unless you have an Area ${badge.areas.join(' / ')} permit`}
+              {`${badge.timeLimit.label} limit${badge.timeLimit.when ? `, ${badge.timeLimit.when}` : ''}, unless you have an Area ${badge.area} permit`}
+            </Text>
+          )}
+          {badge.alsoAccepted.length > 0 && (
+            <Text style={styles.detailText}>
+              {`City data also lists Area ${badge.alsoAccepted.join(' and ')} permits as valid here. Check the sign if you're relying on one.`}
             </Text>
           )}
         </>
@@ -181,27 +194,41 @@ function sideLabel(blockside: string | null): string {
   return `${readable} side of the street`;
 }
 
-function showStreetPicker(candidates: string[], onSelect: (name: string) => void) {
-  Alert.alert('Not the right street?', 'Pick the correct one:', [
-    ...candidates.map((name) => ({ text: name, onPress: () => onSelect(name) })),
-    { text: 'Cancel', style: 'cancel' as const },
-  ]);
-}
-
 export default function HereScreen() {
-  const { state, data, coords, street, lowAccuracy, usingTestLocation, error, refresh, selectStreet, selectSide } =
-    useHere();
+  const {
+    state,
+    data,
+    coords,
+    street,
+    streetOverridden,
+    lowAccuracy,
+    usingTestLocation,
+    error,
+    refresh,
+    selectStreet,
+    autoDetectStreet,
+    selectSide,
+  } = useHere();
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  // Once there's a result on screen, keep it there through re-lookups (street or side
+  // switch, Refresh) and show a small "updating" note instead of a full-screen
+  // spinner -- tearing the screen down also recreated the map each time.
+  const busy = state === 'requesting-permission' || state === 'locating' || state === 'loading';
+  const showContent = state !== 'error' && data !== null && coords !== null;
+  const statusMessage =
+    state === 'requesting-permission'
+      ? 'Requesting location access...'
+      : state === 'locating'
+        ? 'Finding your location...'
+        : 'Checking the rules here...';
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {(state === 'requesting-permission' || state === 'locating' || state === 'loading') && (
+      {busy && !showContent && (
         <View style={styles.centered}>
           <ActivityIndicator size="large" color={SpotOnColors.navy} />
-          <Text style={styles.statusText}>
-            {state === 'requesting-permission' && 'Requesting location access...'}
-            {state === 'locating' && 'Finding your location...'}
-            {state === 'loading' && 'Checking the rules here...'}
-          </Text>
+          <Text style={styles.statusText}>{statusMessage}</Text>
         </View>
       )}
 
@@ -214,40 +241,48 @@ export default function HereScreen() {
         </View>
       )}
 
-      {state === 'ready' && data && coords && (
+      {showContent && (
         <ScrollView contentContainerStyle={styles.content}>
+          {busy && (
+            <View style={styles.updatingRow}>
+              <ActivityIndicator size="small" color={SpotOnColors.navy} />
+              <Text style={styles.statusText}>{statusMessage}</Text>
+            </View>
+          )}
           {usingTestLocation && (
             <Text style={styles.testBanner}>{'TEST LOCATION (EXPO_PUBLIC_TEST_LOCATION) — not your real GPS'}</Text>
           )}
-          <MapThumbnail coords={coords} data={data} />
+          <View style={[styles.results, busy && styles.resultsStale]} pointerEvents={busy ? 'none' : 'auto'}>
+            <MapThumbnail coords={coords} data={data} />
 
-          <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
-          {data.candidates.length > 1 && (
-            <Pressable onPress={() => showStreetPicker(data.candidates, selectStreet)}>
-              <Text style={styles.fixLink}>{'Not this street? Tap to fix'}</Text>
-            </Pressable>
-          )}
-          {data.side && (
-            <View style={styles.sideRow}>
-              <Text style={styles.sideText}>{sideLabel(data.blockside)}</Text>
-              {data.other_side && (
-                <Pressable onPress={() => selectSide(data.other_side!.side)} hitSlop={8}>
-                  <Text style={styles.fixLink}>
-                    {data.other_side.blockside ? `Switch to ${data.other_side.blockside.toLowerCase()} side` : 'Switch side'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-          )}
-          {lowAccuracy && (
-            <Text style={styles.warningText}>
-              {'Low GPS accuracy — go outside or near a window for a more reliable result.'}
-            </Text>
-          )}
+            <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
+            {(data.candidates.length > 1 || streetOverridden) && (
+              <Pressable onPress={() => setPickerOpen(true)} hitSlop={8}>
+                <Text style={styles.fixLink}>{'Not this street? Tap to fix'}</Text>
+              </Pressable>
+            )}
+            {data.side && (
+              <View style={styles.sideRow}>
+                <Text style={styles.sideText}>{sideLabel(data.blockside)}</Text>
+                {data.other_side && (
+                  <Pressable onPress={() => selectSide(data.other_side!.side)} hitSlop={8}>
+                    <Text style={styles.fixLink}>
+                      {data.other_side.blockside ? `Switch to ${data.other_side.blockside.toLowerCase()} side` : 'Switch side'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+            {lowAccuracy && (
+              <Text style={styles.warningText}>
+                {'Low GPS accuracy — go outside or near a window for a more reliable result.'}
+              </Text>
+            )}
 
-          <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-          <StreetCleaningCard status={cleaningStatus(data)} />
-          <StreetGradeCard />
+            <PermitZoneCard badge={getPermitBadge(data.regulations)} />
+            <StreetCleaningCard status={cleaningStatus(data)} />
+            <StreetGradeCard />
+          </View>
 
           <Pressable style={styles.refreshButton} onPress={refresh}>
             <Text style={styles.refreshButtonText}>Refresh</Text>
@@ -260,6 +295,22 @@ export default function HereScreen() {
           </Text>
         </ScrollView>
       )}
+
+      <StreetPicker
+        visible={pickerOpen}
+        candidates={data?.candidates ?? []}
+        current={data?.corridor ?? null}
+        overridden={streetOverridden}
+        onSelect={(name) => {
+          setPickerOpen(false);
+          selectStreet(name);
+        }}
+        onAutoDetect={() => {
+          setPickerOpen(false);
+          autoDetectStreet();
+        }}
+        onClose={() => setPickerOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -272,6 +323,9 @@ const styles = StyleSheet.create({
   retryButton: { backgroundColor: SpotOnColors.navy, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
   retryButtonText: { color: 'white', fontWeight: '600' },
   content: { padding: 20, gap: 14 },
+  results: { gap: 14 },
+  resultsStale: { opacity: 0.45 },
+  updatingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   mapContainer: {
     height: 160,
     borderRadius: 14,
@@ -311,7 +365,6 @@ const styles = StyleSheet.create({
   sideRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   sideText: { color: SpotOnColors.navyMuted, fontSize: 15, fontWeight: '600' },
   detailText: { color: SpotOnColors.navyMuted, fontSize: 14 },
-  permitRow: { flexDirection: 'row', gap: 8 },
   neutralText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '600' },
   urgencyText: { fontSize: 16, fontWeight: '700' },
   permitCircle: {

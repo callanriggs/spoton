@@ -55,6 +55,16 @@ def test_chestnut_near_van_ness_south_side(data):
     assert sweep_names(result) == ["Fri 1st & 3rd"]
 
 
+def test_picking_van_ness_at_the_corner_switches_block(data):
+    # Manual "not this street?" pick: must anchor to Van Ness's own block and line.
+    point = offset(CHESTNUT_VAN_NESS, -16, 6)
+    chestnut = lookup(data, *point, street="Chestnut Street")
+    van_ness = lookup(data, *point, street="Van Ness Ave")
+    assert van_ness["corridor"] == "Van Ness Ave"
+    assert van_ness["cnn"] != chestnut["cnn"]
+    assert van_ness["line"] != chestnut["line"]
+
+
 def test_chestnut_hint_on_van_ness_returns_no_sweeping(data):
     # Commit a1cc84b: a hint with no nearby match must not borrow another street's data.
     result = lookup(data, *offset(LOMBARD_VAN_NESS, 3, 30), street="Chestnut Street")

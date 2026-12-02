@@ -1,7 +1,15 @@
 import type { RegulationRow } from '@/lib/api';
 
 export type PermitBadge =
-  | { kind: 'permit'; areas: string[]; timeLimit: TimeLimit | null }
+  | {
+      kind: 'permit';
+      /** The block's own RPP area -- what the sign shows. */
+      area: string;
+      /** Other areas whose permits the city data says are also accepted here
+       * (rpparea2/rpparea3, on blocks along area boundaries). */
+      alsoAccepted: string[];
+      timeLimit: TimeLimit | null;
+    }
   | { kind: 'time-limit'; timeLimit: TimeLimit }
   /** Regulations exist here, but none is a permit area or a time limit. */
   | { kind: 'none' }
@@ -59,7 +67,8 @@ export function getPermitBadge(regulations: RegulationRow[]): PermitBadge {
 
   const permitRow = regulations.find((r) => permitAreas(r).length > 0);
   if (permitRow) {
-    return { kind: 'permit', areas: permitAreas(permitRow), timeLimit: timeLimitOf(permitRow) };
+    const [area, ...alsoAccepted] = permitAreas(permitRow);
+    return { kind: 'permit', area, alsoAccepted, timeLimit: timeLimitOf(permitRow) };
   }
 
   for (const row of regulations) {

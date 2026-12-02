@@ -147,6 +147,8 @@ export type BlockSide = 'L' | 'R';
 export interface NearbyResponse {
   corridor: string | null;
   cnn: string | null;
+  /** The matched block's centerline (null when no block matched). */
+  line: GeoJsonLineString | null;
   /** Which side of the matched block the user is on -- worked out from which side of
    * the centerline the GPS point falls, unless the user picked it. Null when no block
    * was matched. */

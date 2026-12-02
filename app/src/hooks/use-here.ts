@@ -35,6 +35,8 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const [data, setData] = useState<NearbyResponse | null>(null);
   const [coords, setCoords] = useState<Coords | null>(null);
   const [street, setStreet] = useState<string | null>(null);
+  /** The user picked the street by hand (vs. it being detected from the location). */
+  const [streetOverridden, setStreetOverridden] = useState(false);
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,6 +76,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
       return;
     }
 
+    setStreetOverridden(false);
     if (TEST_LOCATION) {
       setAccuracyMeters(null);
       setCoords(TEST_LOCATION);
@@ -108,10 +111,18 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const selectStreet = useCallback(
     (name: string) => {
       if (!coords) return;
+      setStreetOverridden(true);
       loadNearby(coords.latitude, coords.longitude, name);
     },
     [coords, loadNearby],
   );
+
+  /** Undo a manual street pick: re-detect the street for the same position. */
+  const autoDetectStreet = useCallback(() => {
+    if (!coords) return;
+    setStreetOverridden(false);
+    loadNearby(coords.latitude, coords.longitude);
+  }, [coords, loadNearby]);
 
   /** Manual override for which side of the street the user is on: GPS is often only
    * good to 5-10m, about half a street's width. Keeps the current street. */
@@ -136,12 +147,14 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     data,
     coords,
     street,
+    streetOverridden,
     accuracyMeters,
     lowAccuracy,
     usingTestLocation: TEST_LOCATION !== null,
     error,
     refresh,
     selectStreet,
+    autoDetectStreet,
     selectSide,
   };
 }

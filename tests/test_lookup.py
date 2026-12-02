@@ -23,6 +23,7 @@ class TestBlockSide:
         assert (result["corridor"], result["side"], result["blockside"]) == ("Elm St", "L", "North")
         assert weekdays(result) == ["Mon"]
         assert result["other_side"] == {"side": "R", "blockside": "South"}
+        assert result["line"] == ELM
 
     def test_south_side_gets_only_south_sides_schedule(self, data):
         result = lookup(data, *ll(100, -6), street="Elm Street")
@@ -40,6 +41,7 @@ class TestBlockSide:
         assert result["side"] == "R"
         assert result["sweeping"] == []
         assert result["blockside"] == "South"
+        assert result["line"] is not None  # map highlight still has the block
 
     def test_rows_missing_blockside_dont_break_anything(self):
         rows = [
@@ -63,6 +65,15 @@ class TestStreetHint:
         assert result["corridor"] == "Elm St"
         assert set(result["candidates"]) == {"Elm St", "Oak Ave"}
 
+    def test_anchored_street_is_always_a_candidate(self):
+        # Six parallel streets 5m apart; the hinted one is the farthest of them.
+        from tests.fixtures import line, sweep_row
+        rows = [sweep_row(str(i), f"Street {i}", "L", "North", "Mon", line((0, 5 * i), (200, 5 * i))) for i in range(6)]
+        result = lookup(Datasets(sweeping=rows, regulations=[], meters=[]), *ll(100, 0), street="Street 5")
+        assert result["corridor"] == "Street 5"
+        assert "Street 5" in result["candidates"]
+        assert result["candidates"][:5] == [f"Street {i}" for i in range(5)]
+
     def test_no_hint_takes_the_nearest(self, data):
         assert lookup(data, *ll(3, 5))["corridor"] == "Oak Ave"
 
@@ -71,6 +82,7 @@ class TestStreetHint:
         assert result["corridor"] is None
         assert result["sweeping"] == []
         assert result["side"] is None and result["other_side"] is None
+        assert result["line"] is None
         assert "Elm St" in result["candidates"]
 
 
