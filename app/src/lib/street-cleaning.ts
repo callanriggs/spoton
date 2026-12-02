@@ -1,8 +1,8 @@
 import type { NearbyResponse, SweepingRow } from '@/lib/api';
 
-/** What the Street Cleaning card should say. The point of separating these: only
- * `scheduled` is a real answer from the data. Everything else must not look like a
- * green "you're fine" -- missing data is not the same as no street cleaning. */
+/** What the Street Cleaning card should say. `scheduled`, `not-listed-this-side` and
+ * `block-not-on-schedule` are answers from the data (the latter two: no cleaning);
+ * `no-upcoming`, `street-not-on-schedule` and `no-data` mean we can't tell. */
 export type CleaningStatus =
   | {
       kind: 'scheduled';

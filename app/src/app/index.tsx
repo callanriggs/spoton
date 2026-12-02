@@ -113,13 +113,11 @@ interface CleaningView {
   details: string[];
 }
 
-function sideName(blockside: string | null): string {
-  return blockside ? `the ${blockside.toLowerCase()} side` : 'this side';
-}
-
-/** Only a real scheduled date gets an urgency color (green included). Every "we don't
- * know" state is gray, so missing data never looks like the all-clear. */
-function cleaningView(status: CleaningStatus, street: string | null): CleaningView {
+/** Short, decisive messages. A block (or side) that's off the city's schedule while
+ * the rest of the street is on it is called as "OK to park": that's what it almost
+ * always means (confirmed on Chestnut St, Van Ness-Polk), and the user prefers a
+ * clear call over hedging. Only genuinely unknown cases stay gray. */
+function cleaningView(status: CleaningStatus): CleaningView {
   switch (status.kind) {
     case 'scheduled': {
       const when = `${formatShortDate(status.date)} · ${status.window}`;
@@ -138,47 +136,19 @@ function cleaningView(status: CleaningStatus, street: string | null): CleaningVi
       }
       return { color: SpotOnColors.green, headline: `✅ Next street cleaning in ${status.daysUntil} days`, details };
     }
-    case 'no-upcoming':
-      return {
-        color: SpotOnColors.gray,
-        headline: '❔ Couldn’t work out the next cleaning date',
-        details: [...status.schedule, 'Check the posted signs.'],
-      };
     case 'not-listed-this-side':
-      return {
-        color: SpotOnColors.gray,
-        headline: `No street cleaning listed for ${sideName(status.side)}`,
-        details: [
-          `${status.otherSide ? `The ${status.otherSide.toLowerCase()} side` : 'The other side'} does have cleaning. Make sure the side shown above is the side you parked on.`,
-        ],
-      };
     case 'block-not-on-schedule':
-      return {
-        color: SpotOnColors.gray,
-        headline: `This block${street ? ` of ${street}` : ''} isn’t on the city’s street cleaning schedule`,
-        details: [
-          'Other blocks of this street are, so this one most likely isn’t swept. Check the posted signs to be sure.',
-        ],
-      };
+      return { color: SpotOnColors.green, headline: '✅ No street cleaning — OK to park', details: [] };
+    case 'no-upcoming':
+      return { color: SpotOnColors.gray, headline: '❔ No upcoming cleaning found', details: status.schedule };
     case 'street-not-on-schedule':
-      return {
-        color: SpotOnColors.gray,
-        headline: `${street ?? 'This street'} isn’t on the city’s street cleaning schedule`,
-        details: [
-          'Usually that means it isn’t swept, but it can also be a street the city names differently. Check the posted signs.',
-        ],
-      };
     case 'no-data':
-      return {
-        color: SpotOnColors.gray,
-        headline: '❔ No street cleaning data for this street',
-        details: ['Check the posted signs before leaving your car.'],
-      };
+      return { color: SpotOnColors.gray, headline: '❔ No cleaning schedule found', details: ['Check the posted signs.'] };
   }
 }
 
-function StreetCleaningCard({ status, street }: { status: CleaningStatus; street: string | null }) {
-  const view = cleaningView(status, street);
+function StreetCleaningCard({ status }: { status: CleaningStatus }) {
+  const view = cleaningView(status);
   return (
     <View style={[styles.card, { borderColor: view.color }]}>
       <Text style={styles.cardLabel}>STREET CLEANING</Text>
@@ -296,7 +266,7 @@ export default function HereScreen() {
             )}
 
             <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-            <StreetCleaningCard status={cleaningStatus(data)} street={street} />
+            <StreetCleaningCard status={cleaningStatus(data)} />
             <StreetGradeCard />
           </View>
 
