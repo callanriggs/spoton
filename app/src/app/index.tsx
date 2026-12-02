@@ -23,7 +23,7 @@ function Section({ title, bullets, emptyText }: { title: string; bullets: string
 }
 
 export default function HereScreen() {
-  const { state, data, error, refresh } = useHere();
+  const { state, data, street, lowAccuracy, error, refresh } = useHere();
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -49,8 +49,13 @@ export default function HereScreen() {
 
       {state === 'ready' && data && (
         <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.corridor}>{data.corridor ?? 'Unknown street'}</Text>
+          <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
           <Text style={styles.subtitle}>Here's what applies right where you're standing</Text>
+          {lowAccuracy && (
+            <Text style={styles.warningText}>
+              {'Low GPS accuracy — go outside or near a window for a more reliable result.'}
+            </Text>
+          )}
 
           <Section
             title="Street Cleaning"
@@ -92,6 +97,7 @@ const styles = StyleSheet.create({
   content: { padding: 20, gap: 8 },
   corridor: { color: 'white', fontSize: 30, fontWeight: '700' },
   subtitle: { color: '#AAB4BE', fontSize: 14, marginBottom: 12 },
+  warningText: { color: '#F4B740', fontSize: 13, marginBottom: 12 },
   section: { marginBottom: 20 },
   sectionTitle: { color: '#8FD3A8', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 },
   bullet: { color: 'white', fontSize: 15, lineHeight: 22 },

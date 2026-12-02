@@ -5,11 +5,24 @@ import { DEFAULT_BACKEND_URL, fetchNearby, type NearbyResponse } from '@/lib/api
 
 export type HereState = 'requesting-permission' | 'locating' | 'loading' | 'ready' | 'error';
 
+// Reverse-geocoded street name can come back without one indoors/in rural-ish spots;
+// above this accuracy (meters) GPS drift is large enough the matched rules might not
+// actually be for the block the user is standing on.
+const LOW_ACCURACY_THRESHOLD_M = 30;
+
 /** Drives the main "Here" screen: get the phone's current GPS position, then ask the
- * backend what rules apply right there. No map interaction required. */
+ * backend what rules apply right there. No map interaction required.
+ *
+ * The street name shown to the user comes from the device's own reverse geocoder, not
+ * from the backend's rule data -- a block can have zero scheduled sweeping/meters/
+ * regulations and still be a real, named street, so naming it from whichever rule
+ * dataset happened to have the nearest match would silently say "Unknown street" for
+ * perfectly ordinary blocks. */
 export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const [state, setState] = useState<HereState>('requesting-permission');
   const [data, setData] = useState<NearbyResponse | null>(null);
+  const [street, setStreet] = useState<string | null>(null);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -32,11 +45,19 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
       setState('error');
       return;
     }
+    setAccuracyMeters(position.coords.accuracy ?? null);
 
     setState('loading');
     try {
-      const result = await fetchNearby(backendUrl, position.coords.latitude, position.coords.longitude);
+      const [result, geocoded] = await Promise.all([
+        fetchNearby(backendUrl, position.coords.latitude, position.coords.longitude),
+        Location.reverseGeocodeAsync({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        }).catch(() => []),
+      ]);
       setData(result);
+      setStreet(geocoded[0]?.street ?? result.corridor ?? null);
       setState('ready');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reach the server.');
@@ -48,5 +69,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     refresh();
   }, [refresh]);
 
-  return { state, data, error, refresh };
+  const lowAccuracy = accuracyMeters !== null && accuracyMeters > LOW_ACCURACY_THRESHOLD_M;
+
+  return { state, data, street, accuracyMeters, lowAccuracy, error, refresh };
 }
