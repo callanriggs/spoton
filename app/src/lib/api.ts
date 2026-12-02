@@ -29,6 +29,11 @@ export interface SweepingRow {
   weekday: string;
   fromhour: string;
   tohour: string;
+  week1: string;
+  week2: string;
+  week3: string;
+  week4: string;
+  week5: string;
   line: GeoJsonLineString;
 }
 
@@ -39,6 +44,7 @@ export interface RegulationRow {
   from_time: string;
   to_time: string;
   rpparea1: string;
+  hrlimit: string;
   exceptions: string;
   shape: GeoJsonMultiLineString;
 }

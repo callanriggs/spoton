@@ -1,35 +1,106 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { SpotOnColors } from '@/constants/colors';
 import { useHere } from '@/hooks/use-here';
-import { formatMeter, formatRegulation, formatSweeping } from '@/lib/format-rules';
+import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
+import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
+import { nextSweeping, sweepingUrgencyStyle } from '@/lib/sweeping-urgency';
+import type { NearbyResponse } from '@/lib/api';
 
-function Section({ title, bullets, emptyText }: { title: string; bullets: string[]; emptyText: string }) {
+const THUMBNAIL_DELTA = 0.0035;
+
+function MapThumbnail({
+  coords,
+  data,
+}: {
+  coords: { latitude: number; longitude: number };
+  data: NearbyResponse;
+}) {
+  const region: Region = {
+    ...coords,
+    latitudeDelta: THUMBNAIL_DELTA,
+    longitudeDelta: THUMBNAIL_DELTA,
+  };
+
+  // Highlight whichever geometry we actually matched -- the sweeping line if we have
+  // one (it best represents "this block"), otherwise the nearest regulation's shape.
+  const highlightSegments: { latitude: number; longitude: number }[][] = data.sweeping[0]
+    ? [lineStringToCoords(data.sweeping[0].line)]
+    : data.regulations[0]
+      ? multiLineStringToCoordsList(data.regulations[0].shape)
+      : [];
+
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {bullets.length === 0 ? (
-        <Text style={styles.emptyText}>{emptyText}</Text>
-      ) : (
-        bullets.map((bullet, i) => (
-          <Text key={i} style={styles.bullet}>
-            {'• '}
-            {bullet}
-          </Text>
-        ))
+    <View style={styles.mapContainer}>
+      <MapView
+        style={styles.map}
+        region={region}
+        scrollEnabled={false}
+        zoomEnabled={false}
+        rotateEnabled={false}
+        pitchEnabled={false}
+      >
+        {highlightSegments.map((coordsList, i) => (
+          <Polyline key={i} coordinates={coordsList} strokeColor={SpotOnColors.highlight} strokeWidth={6} />
+        ))}
+        <Marker coordinate={coords} pinColor={SpotOnColors.navy} />
+      </MapView>
+    </View>
+  );
+}
+
+function PermitZoneCard({ badge }: { badge: PermitBadge }) {
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardLabel}>PARKING PERMIT ZONE</Text>
+      {badge.kind === 'permit' && (
+        <View style={styles.permitCircle}>
+          <Text style={styles.permitCircleText}>{badge.letter}</Text>
+        </View>
+      )}
+      {badge.kind === 'time-limit' && (
+        <View style={styles.timeLimitBadge}>
+          <Text style={styles.timeLimitBadgeText}>{badge.hours} HR LIMIT</Text>
+        </View>
+      )}
+      {badge.kind === 'none' && (
+        <Text style={styles.neutralText}>{'✅ No permit required'}</Text>
       )}
     </View>
   );
 }
 
+function StreetCleaningCard({ sweeping }: { sweeping: NearbyResponse['sweeping'] }) {
+  const urgency = sweepingUrgencyStyle(nextSweeping(sweeping));
+  return (
+    <View style={[styles.card, { borderColor: urgency.color }]}>
+      <Text style={styles.cardLabel}>STREET CLEANING</Text>
+      <Text style={[styles.urgencyText, { color: urgency.color }]}>
+        {urgency.emoji} {urgency.label}
+      </Text>
+    </View>
+  );
+}
+
+function StreetGradeCard() {
+  return (
+    <View style={[styles.card, styles.cardDisabled]}>
+      <Text style={styles.cardLabel}>STREET GRADE</Text>
+      <Text style={styles.neutralText}>{'\u{1F6A7} Coming soon'}</Text>
+    </View>
+  );
+}
+
 export default function HereScreen() {
-  const { state, data, street, lowAccuracy, error, refresh } = useHere();
+  const { state, data, coords, street, lowAccuracy, error, refresh } = useHere();
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       {(state === 'requesting-permission' || state === 'locating' || state === 'loading') && (
         <View style={styles.centered}>
-          <ActivityIndicator size="large" />
+          <ActivityIndicator size="large" color={SpotOnColors.navy} />
           <Text style={styles.statusText}>
             {state === 'requesting-permission' && 'Requesting location access...'}
             {state === 'locating' && 'Finding your location...'}
@@ -47,39 +118,29 @@ export default function HereScreen() {
         </View>
       )}
 
-      {state === 'ready' && data && (
+      {state === 'ready' && data && coords && (
         <ScrollView contentContainerStyle={styles.content}>
+          <MapThumbnail coords={coords} data={data} />
+
           <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
-          <Text style={styles.subtitle}>Here's what applies right where you're standing</Text>
           {lowAccuracy && (
             <Text style={styles.warningText}>
               {'Low GPS accuracy — go outside or near a window for a more reliable result.'}
             </Text>
           )}
 
-          <Section
-            title="Street Cleaning"
-            bullets={formatSweeping(data.sweeping)}
-            emptyText="No street cleaning schedule found nearby."
-          />
-          <Section
-            title="Regulations"
-            bullets={data.regulations.map(formatRegulation)}
-            emptyText="No time limit or permit regulation found nearby."
-          />
-          <Section
-            title="Metered Parking"
-            bullets={data.meters.map(formatMeter)}
-            emptyText="No meter found nearby — likely unmetered, but check signage."
-          />
+          <PermitZoneCard badge={getPermitBadge(data.regulations)} />
+          <StreetCleaningCard sweeping={data.sweeping} />
+          <StreetGradeCard />
 
           <Pressable style={styles.refreshButton} onPress={refresh}>
             <Text style={styles.refreshButtonText}>Refresh</Text>
           </Pressable>
 
           <Text style={styles.disclaimer}>
-            Based on SF open data. Always check posted street signage — this can be out of date or
-            incomplete.
+            {
+              'Based on SF open data. Always check posted street signage — this can be out of date or incomplete.'
+            }
           </Text>
         </ScrollView>
       )}
@@ -88,28 +149,68 @@ export default function HereScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0B0F14' },
+  container: { flex: 1, backgroundColor: SpotOnColors.background },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 32 },
-  statusText: { color: '#AAB4BE', fontSize: 15 },
-  errorText: { color: '#FF8A80', fontSize: 15, textAlign: 'center' },
-  retryButton: { backgroundColor: '#1E66F5', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
+  statusText: { color: SpotOnColors.navyMuted, fontSize: 15 },
+  errorText: { color: SpotOnColors.red, fontSize: 15, textAlign: 'center' },
+  retryButton: { backgroundColor: SpotOnColors.navy, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
   retryButtonText: { color: 'white', fontWeight: '600' },
-  content: { padding: 20, gap: 8 },
-  corridor: { color: 'white', fontSize: 30, fontWeight: '700' },
-  subtitle: { color: '#AAB4BE', fontSize: 14, marginBottom: 12 },
-  warningText: { color: '#F4B740', fontSize: 13, marginBottom: 12 },
-  section: { marginBottom: 20 },
-  sectionTitle: { color: '#8FD3A8', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 },
-  bullet: { color: 'white', fontSize: 15, lineHeight: 22 },
-  emptyText: { color: '#6B7684', fontSize: 14, fontStyle: 'italic' },
+  content: { padding: 20, gap: 14 },
+  mapContainer: {
+    height: 160,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: SpotOnColors.border,
+  },
+  map: { flex: 1 },
+  corridor: { color: SpotOnColors.navy, fontSize: 28, fontWeight: '700' },
+  warningText: { color: SpotOnColors.orange, fontSize: 13 },
+  card: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: SpotOnColors.border,
+    backgroundColor: SpotOnColors.surface,
+    padding: 16,
+    gap: 10,
+  },
+  cardDisabled: { opacity: 0.6 },
+  cardLabel: {
+    color: SpotOnColors.navyMuted,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  neutralText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '600' },
+  urgencyText: { fontSize: 16, fontWeight: '700' },
+  permitCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: SpotOnColors.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permitCircleText: { color: 'white', fontSize: 26, fontWeight: '800' },
+  timeLimitBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: SpotOnColors.navy,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  timeLimitBadgeText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '800' },
   refreshButton: {
     alignSelf: 'center',
-    backgroundColor: '#1A2129',
+    backgroundColor: SpotOnColors.surface,
+    borderWidth: 1,
+    borderColor: SpotOnColors.border,
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 10,
-    marginTop: 8,
+    marginTop: 4,
   },
-  refreshButtonText: { color: 'white', fontWeight: '600' },
-  disclaimer: { color: '#6B7684', fontSize: 11, textAlign: 'center', marginTop: 20 },
+  refreshButtonText: { color: SpotOnColors.navy, fontWeight: '600' },
+  disclaimer: { color: SpotOnColors.gray, fontSize: 11, textAlign: 'center', marginTop: 8 },
 });

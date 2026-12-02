@@ -30,10 +30,11 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 # How far (meters) a rule's geometry can be from the user's point and still count as
 # "applies here". Sweeping/regulation lines run down the middle of a block, so these
-# need to comfortably cover "parked at the curb", not just dead-center of the street.
-SWEEPING_MAX_M = 40
-REGULATION_MAX_M = 35
-METER_MAX_M = 20
+# need to comfortably cover "parked at the curb" -- and GPS indoors commonly drifts
+# 20-50m+, so these need real margin, not just enough for a perfect outdoor fix.
+SWEEPING_MAX_M = 75
+REGULATION_MAX_M = 75
+METER_MAX_M = 30
 
 app = FastAPI(title="SpotOn API")
 

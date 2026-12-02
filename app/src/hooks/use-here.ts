@@ -21,6 +21,7 @@ const LOW_ACCURACY_THRESHOLD_M = 30;
 export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const [state, setState] = useState<HereState>('requesting-permission');
   const [data, setData] = useState<NearbyResponse | null>(null);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [street, setStreet] = useState<string | null>(null);
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +47,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
       return;
     }
     setAccuracyMeters(position.coords.accuracy ?? null);
+    setCoords({ latitude: position.coords.latitude, longitude: position.coords.longitude });
 
     setState('loading');
     try {
@@ -71,5 +73,5 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
 
   const lowAccuracy = accuracyMeters !== null && accuracyMeters > LOW_ACCURACY_THRESHOLD_M;
 
-  return { state, data, street, accuracyMeters, lowAccuracy, error, refresh };
+  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh };
 }
