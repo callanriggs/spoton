@@ -198,3 +198,17 @@ def test_numbered_avenue_matches_geocoder_name(data, east_m, blockside, schedule
     result = lookup(data, *offset(THIRD_AVE_ANZA, east_m, -40), street="3rd Avenue")
     assert (result["corridor"], result["blockside"]) == ("03rd Ave", blockside)
     assert sweep_names(result) == [schedule]
+
+
+# Francisco St, Van Ness to Polk: the south curb is A + M; the north curb (a school)
+# has no permit or time limit on record. Reported on device near Polk: the next
+# block's curbs (Polk to Larkin, "A, M-Sa 8am-9pm") leaked onto both sides.
+@pytest.mark.parametrize("lng", [-122.4246, -122.4242, -122.4238, -122.4234])
+def test_francisco_van_ness_to_polk_sides(data, lng):
+    south = lookup(data, 37.80310, lng, street="Francisco Street")
+    assert south["blockside"] == "South"
+    assert [r["objectid"] for r in south["regulations"]] == ["3159"]
+    north = lookup(data, 37.80310, lng, street="Francisco Street", side=south["other_side"]["blockside"])
+    assert north["blockside"] == "North"
+    assert north["regulations"] == []
+    assert {row["weekday"] for row in north["sweeping"]} == {"Mon"}

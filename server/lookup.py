@@ -34,6 +34,9 @@ REGULATION_MIN_PARALLEL = math.cos(math.radians(30))
 # where the next block's curbs (same street, same side, other rules) are as close as
 # this block's own.
 BLOCK_INSET_M = 15
+# How far past the end of a block's centerline a curb line may reach and still be that
+# block's. Centerlines end at the intersection center and curbs 5m+ short of it.
+REGULATION_PAST_END_M = 3
 
 # A block's centerline runs intersection to intersection. A point more than this far
 # past either end is on the next block -- which, if it has no line of its own, is a
@@ -144,6 +147,10 @@ def _regulations_on_block_side(
         # to the block's centerline?
         on_anchor = _nearest_on_lines(reg_hit.foot, anchor)
         if not on_anchor or on_anchor.distance_m > REGULATION_CURB_MAX_M:
+            continue
+        # Curbs stop short of the intersection; one lying past this block's end is the
+        # next block's (same street and side, often different rules).
+        if on_anchor.beyond_end_m > REGULATION_PAST_END_M:
             continue
         # Parallel to the block where it passes, or to the block overall: divided
         # streets' roadway lines jog diagonally into the shared corner vertex, so right
