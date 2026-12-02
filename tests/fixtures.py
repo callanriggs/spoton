@@ -66,8 +66,20 @@ def sweeping_rows():
     ]
 
 
+MAPLE_Y = 1000  # Maple St: a block with regulations but no sweeping line at all
+
+
 def regulation_rows():
     return [
+        # Maple's two curbs, 12m apart: north side Areas A+M, south side A+K+M --
+        # the real layout of Chestnut St between Van Ness and Polk.
+        {"objectid": "maple-north", "regulation": "Time limited", "rpparea1": "A", "rpparea2": "M", "hrlimit": "2",
+         "shape": multiline((0, MAPLE_Y + 6), (200, MAPLE_Y + 6))},
+        {"objectid": "maple-south", "regulation": "Time limited", "rpparea1": "A", "rpparea2": "K", "rpparea3": "M",
+         "hrlimit": "2", "shape": multiline((200, MAPLE_Y - 6), (0, MAPLE_Y - 6))},
+        # A lone curb regulation with nothing opposite it.
+        {"objectid": "lonely", "regulation": "Time limited", "rpparea1": "Q", "hrlimit": "2",
+         "shape": multiline((0, 2000), (200, 2000))},
         # Curbside lines along Elm, 7m either side of the centerline.
         {"objectid": "elm-north", "regulation": "Time limited", "rpparea1": "N", "hrlimit": "2", "shape": multiline((5, 7), (195, 7))},
         {"objectid": "elm-south", "regulation": "Time limited", "rpparea1": "A", "hrlimit": "2", "shape": multiline((5, -7), (195, -7))},

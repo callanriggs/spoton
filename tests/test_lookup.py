@@ -1,7 +1,7 @@
 import pytest
 
 from server.lookup import Datasets, lookup
-from tests.fixtures import ELM, ll, regulation_rows, sweep_row, sweeping_rows
+from tests.fixtures import ELM, MAPLE_Y, ll, regulation_rows, sweep_row, sweeping_rows
 
 
 @pytest.fixture
@@ -81,8 +81,8 @@ class TestStreetHint:
         result = lookup(data, *ll(100, 6), street="Pine Street")
         assert result["corridor"] is None
         assert result["sweeping"] == []
-        assert result["side"] is None and result["other_side"] is None
         assert result["line"] is None
+        # (A side can still come from the curbs' regulations -- see TestCurbSides.)
         assert "Elm St" in result["candidates"]
 
 
@@ -113,6 +113,40 @@ class TestCoverage:
 
     def test_nothing_nearby_and_no_hint(self, data):
         assert lookup(data, *ll(5000, 5000))["sweeping_coverage"] == "not_found"
+
+
+class TestCurbSides:
+    """Blocks with no sweeping line: the side comes from the two curbs' regulations."""
+
+    def test_north_curb(self, data):
+        result = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street")
+        assert result["sweeping_coverage"] == "street_not_listed"
+        assert reg_ids(result) == ["maple-north"]
+        assert result["blockside"] == "North"
+        assert result["other_side"]["blockside"] == "South"
+
+    def test_south_curb(self, data):
+        result = lookup(data, *ll(100, MAPLE_Y - 3), street="Maple Street")
+        assert reg_ids(result) == ["maple-south"]
+        assert result["blockside"] == "South"
+
+    def test_switching_side_switches_curb(self, data):
+        north = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street")
+        flipped = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street", side=north["other_side"]["side"])
+        assert reg_ids(flipped) == ["maple-south"]
+        assert flipped["blockside"] == "South"
+        # ...and back again.
+        back = lookup(data, *ll(100, MAPLE_Y + 3), street="Maple Street", side=flipped["other_side"]["side"])
+        assert reg_ids(back) == ["maple-north"]
+
+    def test_gps_slightly_off_still_picks_the_nearer_curb(self, data):
+        # 1m past the north curb line (on the sidewalk side).
+        assert reg_ids(lookup(data, *ll(100, MAPLE_Y + 7), street="Maple Street")) == ["maple-north"]
+
+    def test_one_curb_only_falls_back_without_a_side(self, data):
+        result = lookup(data, *ll(100, 2003), street="Lonely Street")
+        assert reg_ids(result)[0] == "lonely"
+        assert result["side"] is None
 
 
 class TestRegulations:

@@ -75,6 +75,37 @@ def test_chestnut_van_ness_to_polk_is_not_on_the_schedule(data, east_m):
     assert result["sweeping_coverage"] == "block_not_listed"
 
 
+def _curb_point(data, objectid, frac, toward_objectid):
+    """A point frac of the way along one curb line, 2m in toward the other curb."""
+    lines = {row["objectid"]: row["shape"]["coordinates"][0] for row in data.regulations if row.get("shape")}
+    a, b = lines[objectid][0], lines[objectid][-1]
+    oa, ob = lines[toward_objectid][0], lines[toward_objectid][-1]
+    lng, lat = a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac
+    olng, olat = oa[0] + (ob[0] - oa[0]) * frac, oa[1] + (ob[1] - oa[1]) * frac
+    return lat + (olat - lat) * 0.2, lng + (olng - lng) * 0.2
+
+
+# Chestnut St, Van Ness-Polk (no sweeping line): confirmed on site that the north side
+# takes Area A and M permits, the south side A, K and M.
+CHESTNUT_POLK_NORTH, CHESTNUT_POLK_SOUTH = "3310", "5715"
+
+
+@pytest.mark.parametrize("frac", [0.1, 0.5, 0.9])
+def test_chestnut_van_ness_to_polk_permit_areas_by_side(data, frac):
+    north = lookup(data, *_curb_point(data, CHESTNUT_POLK_NORTH, frac, CHESTNUT_POLK_SOUTH), street="Chestnut Street")
+    south = lookup(data, *_curb_point(data, CHESTNUT_POLK_SOUTH, frac, CHESTNUT_POLK_NORTH), street="Chestnut Street")
+    areas = lambda row: [row.get(k) for k in ("rpparea1", "rpparea2", "rpparea3") if row.get(k)]
+    assert areas(north["regulations"][0]) == ["A", "M"]
+    assert north["blockside"] == "North"
+    assert areas(south["regulations"][0]) == ["A", "K", "M"]
+    assert south["blockside"] == "South"
+    flipped = lookup(
+        data, *_curb_point(data, CHESTNUT_POLK_NORTH, frac, CHESTNUT_POLK_SOUTH),
+        street="Chestnut Street", side=north["other_side"]["side"],
+    )
+    assert areas(flipped["regulations"][0]) == ["A", "K", "M"]
+
+
 def test_chestnut_hint_on_van_ness_returns_no_sweeping(data):
     # Commit a1cc84b: a hint with no nearby match must not borrow another street's data.
     result = lookup(data, *offset(LOMBARD_VAN_NESS, 3, 30), street="Chestnut Street")

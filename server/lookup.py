@@ -106,6 +106,95 @@ def _regulations_on_block_side(
     return result
 
 
+# Curb regulation lines on opposite sides of one street sit 6-40m apart (two curbs of
+# a narrow residential street up to a wide arterial); anything closer is the same
+# curb, anything farther is a different street.
+CURB_PAIR_MIN_M = 4
+CURB_PAIR_MAX_M = 40
+
+_COMPASS = ["East", "NorthEast", "North", "NorthWest", "West", "SouthWest", "South", "SouthEast"]
+
+
+def _compass_label(dx: float, dy: float) -> str:
+    """DataSF-style blockside label ("North", "SouthWest", ...) for a direction."""
+    angle = math.degrees(math.atan2(dy, dx)) % 360
+    return _COMPASS[int((angle + 22.5) // 45) % 8]
+
+
+def _curb_sides(data: Datasets, lat: float, lng: float, side: str | None) -> dict | None:
+    """Side of the street for a block with no sweeping centerline, reconstructed from
+    its two curbs' regulation lines: the street's middle is halfway between them.
+
+    Returns None when there aren't two parallel curbs to work from (e.g. only one
+    side is regulated), leaving the caller to fall back to plain nearest-by-distance.
+
+    'L'/'R' here are relative to the direction the nearest curb's line was drawn in.
+    That's arbitrary but stable for a given position, which is all a "switch side"
+    round trip needs."""
+    hits = nearest_hits(data.regulations, "shape", lat, lng, REGULATION_MAX_M)
+    if not hits:
+        return None
+    first, _ = hits[0]
+    ux, uy = first.direction
+    if ux == 0 and uy == 0:
+        return None
+
+    def offset_from_first(point: tuple[float, float]) -> float:
+        # Signed perpendicular distance from the nearest curb's line (+ = its left).
+        return ux * (point[1] - first.foot[1]) - uy * (point[0] - first.foot[0])
+
+    def parallel(hit) -> bool:
+        return abs(hit.direction[0] * ux + hit.direction[1] * uy) >= REGULATION_MIN_PARALLEL
+
+    opposite = next(
+        (
+            hit
+            for hit, _ in hits[1:]
+            if parallel(hit) and CURB_PAIR_MIN_M <= abs(offset_from_first(hit.foot)) <= CURB_PAIR_MAX_M
+        ),
+        None,
+    )
+    if opposite is None:
+        return None
+
+    # The street's middle, as a line through the midpoint between the two curbs.
+    cx, cy = (first.foot[0] + opposite.foot[0]) / 2, (first.foot[1] + opposite.foot[1]) / 2
+    half_width = abs(offset_from_first(opposite.foot)) / 2
+
+    def side_sign(point: tuple[float, float]) -> int:
+        cross = ux * (point[1] - cy) - uy * (point[0] - cx)
+        return (cross > 0) - (cross < 0)
+
+    if side in ("L", "R"):
+        want = 1 if side == "L" else -1
+    else:
+        # The user (0, 0) is nearest the first curb; if they're exactly mid-street,
+        # that curb is still the best guess.
+        want = side_sign((0.0, 0.0)) or side_sign(first.foot) or 1
+
+    regulations = [
+        row
+        for hit, row in hits
+        if parallel(hit)
+        and side_sign(hit.foot) == want
+        # On this street (not a parallel one): no farther from its middle than a curb.
+        and abs(ux * (hit.foot[1] - cy) - uy * (hit.foot[0] - cx)) <= half_width + REGULATION_CURB_MAX_M / 2
+    ][:REGULATION_LIMIT]
+
+    # Compass labels: the direction from the street's middle out to each side.
+    left_normal = (-uy, ux)
+    chosen = "L" if want > 0 else "R"
+    flipped = "R" if chosen == "L" else "L"
+    label = _compass_label(left_normal[0] * want, left_normal[1] * want)
+    other_label = _compass_label(-left_normal[0] * want, -left_normal[1] * want)
+    return {
+        "side": chosen,
+        "blockside": label,
+        "other_side": {"side": flipped, "blockside": other_label},
+        "regulations": regulations,
+    }
+
+
 def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, side: str | None = None) -> dict:
     """`street` is an optional hint: the client's own reverse-geocoded street name, or
     the user's manual pick. It's more reliable than raw distance at a corner, so when
@@ -158,10 +247,15 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
 
     if nearest:
         regulation_result = _regulations_on_block_side(data, lat, lng, nearest["line"], chosen_side)
+    elif (curbs := _curb_sides(data, lat, lng, side)) is not None:
+        # No sweeping centerline (plenty of real blocks are never swept), but the two
+        # curbs' regulation lines show where the street is and which side the user's on.
+        regulation_result = curbs["regulations"]
+        chosen_side, blockside, other_side = curbs["side"], curbs["blockside"], curbs["other_side"]
     else:
-        # No sweeping centerline to anchor to (plenty of real blocks are never swept).
-        # Regulations carry no street name, so the nearest by raw distance is the best
-        # available; returning none would read as "no permit needed", which is worse.
+        # Nothing to tell the sides apart. Regulations carry no street name, so the
+        # nearest by raw distance is the best available; returning none would read as
+        # "no permit needed", which is worse.
         regulation_result = [
             row for _, row in nearest_matches(data.regulations, "shape", lat, lng, REGULATION_MAX_M, limit=REGULATION_LIMIT)
         ]
