@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -93,8 +93,15 @@ function StreetGradeCard() {
   );
 }
 
+function showStreetPicker(candidates: string[], onSelect: (name: string) => void) {
+  Alert.alert('Not the right street?', 'Pick the correct one:', [
+    ...candidates.map((name) => ({ text: name, onPress: () => onSelect(name) })),
+    { text: 'Cancel', style: 'cancel' as const },
+  ]);
+}
+
 export default function HereScreen() {
-  const { state, data, coords, street, lowAccuracy, error, refresh } = useHere();
+  const { state, data, coords, street, lowAccuracy, error, refresh, selectStreet } = useHere();
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -123,6 +130,11 @@ export default function HereScreen() {
           <MapThumbnail coords={coords} data={data} />
 
           <Text style={styles.corridor}>{street ?? 'Unknown street'}</Text>
+          {data.candidates.length > 1 && (
+            <Pressable onPress={() => showStreetPicker(data.candidates, selectStreet)}>
+              <Text style={styles.fixLink}>{'Not this street? Tap to fix'}</Text>
+            </Pressable>
+          )}
           {lowAccuracy && (
             <Text style={styles.warningText}>
               {'Low GPS accuracy — go outside or near a window for a more reliable result.'}
@@ -166,6 +178,7 @@ const styles = StyleSheet.create({
   map: { flex: 1 },
   corridor: { color: SpotOnColors.navy, fontSize: 28, fontWeight: '700' },
   warningText: { color: SpotOnColors.orange, fontSize: 13 },
+  fixLink: { color: SpotOnColors.highlight, fontSize: 13, fontWeight: '600', marginBottom: 4 },
   card: {
     borderRadius: 14,
     borderWidth: 1.5,

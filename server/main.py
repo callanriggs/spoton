@@ -137,12 +137,23 @@ def nearby(lat: float, lng: float, street: str | None = None):
     else:
         meter_result = [row for _, row in meter_hits]
 
+    # Distinct nearby corridors, nearest first -- lets the client offer "not the
+    # right street? pick the correct one" when the auto-match (or the geocoder hint
+    # it's anchored to) is wrong, without a second round trip to compute candidates.
+    candidates: list[str] = []
+    for _, row in sweep_hits:
+        if row["corridor"] not in candidates:
+            candidates.append(row["corridor"])
+        if len(candidates) >= 5:
+            break
+
     return {
         "corridor": corridor,
         "cnn": cnn,
         "sweeping": sweeping_result,
         "regulations": regulation_result,
         "meters": meter_result,
+        "candidates": candidates,
     }
 
 

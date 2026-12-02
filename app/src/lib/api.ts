@@ -102,6 +102,9 @@ export interface NearbyResponse {
   sweeping: SweepingRow[];
   regulations: RegulationRow[];
   meters: MeterRow[];
+  /** Distinct nearby street names, nearest first -- for a "not the right street?"
+   * manual override when the auto-match is wrong. */
+  candidates: string[];
 }
 
 /** The primary lookup: every rule that applies at this exact point, merged into one

@@ -26,6 +26,34 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadNearby = useCallback(
+    async (latitude: number, longitude: number, streetOverride?: string | null) => {
+      setState('loading');
+      setError(null);
+      try {
+        let resolvedStreet = streetOverride ?? null;
+        if (!streetOverride) {
+          // Reverse-geocode first -- the backend uses this as a hint to anchor every
+          // rule category to the street we've already confirmed, instead of each
+          // one independently re-guessing "which street" from raw point-distance
+          // (which is what let a nearby wider street win right at a corner).
+          const geocoded = await Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []);
+          resolvedStreet = geocoded[0]?.street ?? null;
+        }
+        setStreet(resolvedStreet);
+
+        const result = await fetchNearby(backendUrl, latitude, longitude, resolvedStreet);
+        setData(result);
+        if (!resolvedStreet) setStreet(result.corridor ?? null);
+        setState('ready');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not reach the server.');
+        setState('error');
+      }
+    },
+    [backendUrl],
+  );
+
   const refresh = useCallback(async () => {
     setError(null);
     setState('requesting-permission');
@@ -49,28 +77,18 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     setAccuracyMeters(position.coords.accuracy ?? null);
     setCoords({ latitude: position.coords.latitude, longitude: position.coords.longitude });
 
-    setState('loading');
-    try {
-      // Reverse-geocode first -- the backend uses this as a hint to anchor every
-      // rule category to the street we've already confirmed, instead of each one
-      // independently re-guessing "which street" from raw point-distance (which is
-      // what let a nearby wider street win right at a corner).
-      const geocoded = await Location.reverseGeocodeAsync({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-      }).catch(() => []);
-      const resolvedStreet = geocoded[0]?.street ?? null;
-      setStreet(resolvedStreet);
+    await loadNearby(position.coords.latitude, position.coords.longitude);
+  }, [loadNearby]);
 
-      const result = await fetchNearby(backendUrl, position.coords.latitude, position.coords.longitude, resolvedStreet);
-      setData(result);
-      if (!resolvedStreet) setStreet(result.corridor ?? null);
-      setState('ready');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not reach the server.');
-      setState('error');
-    }
-  }, [backendUrl]);
+  /** Manual override for when the auto-match (or the geocoder hint it's anchored to)
+   * picked the wrong street -- re-runs the same lookup with an explicit choice. */
+  const selectStreet = useCallback(
+    (name: string) => {
+      if (!coords) return;
+      loadNearby(coords.latitude, coords.longitude, name);
+    },
+    [coords, loadNearby],
+  );
 
   useEffect(() => {
     refresh();
@@ -78,5 +96,5 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
 
   const lowAccuracy = accuracyMeters !== null && accuracyMeters > LOW_ACCURACY_THRESHOLD_M;
 
-  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh };
+  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh, selectStreet };
 }
