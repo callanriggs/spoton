@@ -1,6 +1,6 @@
 import pytest
 
-from server.geo import distance_to_geometry, nearest_matches, side_of_line
+from server.geo import distance_to_geometry, nearest_matches, nearest_on_geometry, side_of_line
 from tests.fixtures import ELM, ll, line
 
 
@@ -12,6 +12,19 @@ def test_mid_block_distance_is_to_the_line_not_its_vertices():
 
 def test_distance_past_the_end_is_to_the_endpoint():
     assert distance_to_geometry(*ll(-30, 40), ELM) == pytest.approx(50, abs=0.1)
+
+
+def test_beyond_end_is_measured_along_the_line():
+    assert nearest_on_geometry(*ll(100, 5), ELM).beyond_end_m == 0
+    assert nearest_on_geometry(*ll(240, 5), ELM).beyond_end_m == pytest.approx(40, abs=0.05)
+    assert nearest_on_geometry(*ll(-25, -3), ELM).beyond_end_m == pytest.approx(25, abs=0.05)
+
+
+def test_inside_of_a_bend_is_not_beyond_the_end():
+    bent = line((0, 0), (100, 0), (100, 100))
+    # Outside the corner: past the first leg's end, before the second's start, but
+    # still beside the line as a whole.
+    assert nearest_on_geometry(*ll(110, -10), bent).beyond_end_m == 0
 
 
 def test_point_geometry():

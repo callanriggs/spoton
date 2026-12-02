@@ -159,6 +159,15 @@ export interface NearbyResponse {
   other_side: { side: BlockSide; blockside: string | null } | null;
   /** Sweeping schedule for the user's side of the block only. */
   sweeping: SweepingRow[];
+  /** Why there is or isn't sweeping data:
+   *  - listed: the block is on the city's schedule (`sweeping` may still be empty for
+   *    this side)
+   *  - block_not_listed: the street is on the schedule elsewhere, but not this block --
+   *    almost always a block that isn't swept
+   *  - street_not_listed: the street isn't on the schedule anywhere (not swept, or
+   *    named differently from the city's data)
+   *  - not_found: no street name to go on, and no block nearby */
+  sweeping_coverage: 'listed' | 'block_not_listed' | 'street_not_listed' | 'not_found';
   /** Regulations along the user's side of the block, nearest first. */
   regulations: RegulationRow[];
   meters: MeterRow[];

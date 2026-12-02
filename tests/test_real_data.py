@@ -65,6 +65,16 @@ def test_picking_van_ness_at_the_corner_switches_block(data):
     assert van_ness["line"] != chestnut["line"]
 
 
+@pytest.mark.parametrize("east_m", [25, 30, 50, 70, 90, 120])
+def test_chestnut_van_ness_to_polk_is_not_on_the_schedule(data, east_m):
+    # Reported on site: this block isn't swept, and the schedule has no line for it.
+    # Its first ~85m used to borrow the Van Ness-Franklin block's schedule (the
+    # nearest Chestnut line, measured to its endpoint).
+    result = lookup(data, *offset(CHESTNUT_VAN_NESS, east_m, 4), street="Chestnut Street")
+    assert result["sweeping"] == []
+    assert result["sweeping_coverage"] == "block_not_listed"
+
+
 def test_chestnut_hint_on_van_ness_returns_no_sweeping(data):
     # Commit a1cc84b: a hint with no nearby match must not borrow another street's data.
     result = lookup(data, *offset(LOMBARD_VAN_NESS, 3, 30), street="Chestnut Street")

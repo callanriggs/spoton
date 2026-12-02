@@ -86,6 +86,35 @@ class TestStreetHint:
         assert "Elm St" in result["candidates"]
 
 
+class TestBlockEnds:
+    def test_past_the_end_of_a_block_is_not_on_it(self, data):
+        # 40m past Elm's east end: still within range of its endpoint, but on the next
+        # block -- one the sweeping data doesn't have.
+        result = lookup(data, *ll(240, 5), street="Elm Street")
+        assert result["corridor"] is None
+        assert result["sweeping"] == []
+        assert result["sweeping_coverage"] == "block_not_listed"
+
+    def test_slack_at_the_end_for_gps_and_the_intersection(self, data):
+        result = lookup(data, *ll(206, 5), street="Elm Street")
+        assert result["corridor"] == "Elm St"
+        assert result["sweeping_coverage"] == "listed"
+
+    def test_past_the_end_without_a_hint_isnt_matched_either(self, data):
+        assert lookup(data, *ll(240, 5))["corridor"] is None
+
+
+class TestCoverage:
+    def test_listed(self, data):
+        assert lookup(data, *ll(100, 6), street="Elm Street")["sweeping_coverage"] == "listed"
+
+    def test_street_not_on_the_schedule_anywhere(self, data):
+        assert lookup(data, *ll(100, 6), street="Pine Street")["sweeping_coverage"] == "street_not_listed"
+
+    def test_nothing_nearby_and_no_hint(self, data):
+        assert lookup(data, *ll(5000, 5000))["sweeping_coverage"] == "not_found"
+
+
 class TestRegulations:
     def test_only_regulations_on_the_users_side(self, data):
         assert reg_ids(lookup(data, *ll(100, 6), street="Elm Street")) == ["elm-north"]

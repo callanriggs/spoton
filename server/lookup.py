@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from server.geo import LocalProjection, _nearest_on_lines, _project_lines, nearest_matches, side_of_line
+from server.geo import LocalProjection, _nearest_on_lines, _project_lines, nearest_hits, nearest_matches, side_of_line
 from server.streets import normalize_street_name
 
 # How far (meters) a rule's geometry can be from the user's point and still count as
@@ -21,6 +21,12 @@ METER_MAX_M = 30
 # parallel to it (which rules out the cross street's regulations at a corner).
 REGULATION_CURB_MAX_M = 25
 REGULATION_MIN_PARALLEL = math.cos(math.radians(30))
+
+# A block's centerline runs intersection to intersection. A point more than this far
+# past either end is on the next block -- which, if it has no line of its own, is a
+# block missing from the sweeping data (i.e. not swept), not part of this one. The
+# slack covers GPS error and standing in the intersection itself.
+BLOCK_END_SLACK_M = 10
 
 REGULATION_LIMIT = 5
 CANDIDATE_LIMIT = 5
@@ -43,8 +49,12 @@ class Datasets:
     regulations: list[dict]
     meters: list[dict]
     sweeping_by_cnn: dict[str, list[dict]] = field(default_factory=dict)
+    # Every street (normalized) that appears anywhere on the sweeping schedule.
+    swept_streets: set[str] = field(default_factory=set)
 
     def __post_init__(self):
+        if not self.swept_streets:
+            self.swept_streets = {normalize_street_name(row["corridor"]) for row in self.sweeping}
         if not self.sweeping_by_cnn:
             by_cnn: dict[str, list[dict]] = defaultdict(list)
             for row in self.sweeping:
@@ -105,14 +115,29 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
 
     `side` ('L'/'R') overrides which side of the block the user is on. Otherwise it's
     worked out from which side of the centerline the point falls."""
-    sweep_hits = nearest_matches(data.sweeping, "line", lat, lng, SWEEPING_MAX_M)
+    sweep_hits = nearest_hits(data.sweeping, "line", lat, lng, SWEEPING_MAX_M)
+    # Blocks the point is actually alongside -- not just near one of their ends.
+    on_block = [(hit, row) for hit, row in sweep_hits if hit.beyond_end_m <= BLOCK_END_SLACK_M]
 
     nearest = None
     hint = normalize_street_name(street) if street else None
     if hint:
-        nearest = next((row for _, row in sweep_hits if normalize_street_name(row["corridor"]) == hint), None)
-    elif sweep_hits:
-        nearest = sweep_hits[0][1]
+        nearest = next((row for _, row in on_block if normalize_street_name(row["corridor"]) == hint), None)
+    elif on_block:
+        nearest = on_block[0][1]
+
+    # Why there's (no) sweeping data, so the client can say something more useful than
+    # "no data": a street that's on the schedule elsewhere but not here is almost
+    # always a block that isn't swept; one that's not on it at all may not be swept
+    # anywhere, or may be named differently.
+    if nearest:
+        coverage = "listed"
+    elif hint and hint in data.swept_streets:
+        coverage = "block_not_listed"
+    elif hint:
+        coverage = "street_not_listed"
+    else:
+        coverage = "not_found"
 
     corridor = cnn = chosen_side = blockside = line = None
     other_side = None
@@ -169,6 +194,7 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
         "blockside": blockside,
         "other_side": other_side,
         "sweeping": sweeping_result,
+        "sweeping_coverage": coverage,
         "regulations": regulation_result,
         "meters": meter_result,
         "candidates": candidates,

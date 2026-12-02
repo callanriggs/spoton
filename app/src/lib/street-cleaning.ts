@@ -22,7 +22,12 @@ export type CleaningStatus =
    * side has some -- that's how the block was matched). Usually means this side isn't
    * swept, but it's also what a wrong side guess looks like. */
   | { kind: 'not-listed-this-side'; side: string | null; otherSide: string | null }
-  /** No block of this street was found nearby: we simply don't know. */
+  /** The street is on the city's schedule, but this block isn't -- almost always
+   * because it isn't swept (confirmed on site for Chestnut, Van Ness-Polk). */
+  | { kind: 'block-not-on-schedule' }
+  /** The street isn't on the city's schedule anywhere. */
+  | { kind: 'street-not-on-schedule' }
+  /** No block found and nothing to go on: we simply don't know. */
   | { kind: 'no-data' };
 
 const WEEKDAY_TO_DOW: Record<string, number> = { Sun: 0, Mon: 1, Tues: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
@@ -104,7 +109,11 @@ export function nextSweeping(rows: SweepingRow[], now: Date = new Date()): NextS
 }
 
 export function cleaningStatus(data: NearbyResponse, now: Date = new Date()): CleaningStatus {
-  if (!data.corridor) return { kind: 'no-data' };
+  if (!data.corridor) {
+    if (data.sweeping_coverage === 'block_not_listed') return { kind: 'block-not-on-schedule' };
+    if (data.sweeping_coverage === 'street_not_listed') return { kind: 'street-not-on-schedule' };
+    return { kind: 'no-data' };
+  }
   if (data.sweeping.length === 0) {
     return { kind: 'not-listed-this-side', side: data.blockside, otherSide: data.other_side?.blockside ?? null };
   }

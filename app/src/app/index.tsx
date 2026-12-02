@@ -119,7 +119,7 @@ function sideName(blockside: string | null): string {
 
 /** Only a real scheduled date gets an urgency color (green included). Every "we don't
  * know" state is gray, so missing data never looks like the all-clear. */
-function cleaningView(status: CleaningStatus): CleaningView {
+function cleaningView(status: CleaningStatus, street: string | null): CleaningView {
   switch (status.kind) {
     case 'scheduled': {
       const when = `${formatShortDate(status.date)} · ${status.window}`;
@@ -152,6 +152,22 @@ function cleaningView(status: CleaningStatus): CleaningView {
           `${status.otherSide ? `The ${status.otherSide.toLowerCase()} side` : 'The other side'} does have cleaning. Make sure the side shown above is the side you parked on.`,
         ],
       };
+    case 'block-not-on-schedule':
+      return {
+        color: SpotOnColors.gray,
+        headline: `This block${street ? ` of ${street}` : ''} isn’t on the city’s street cleaning schedule`,
+        details: [
+          'Other blocks of this street are, so this one most likely isn’t swept. Check the posted signs to be sure.',
+        ],
+      };
+    case 'street-not-on-schedule':
+      return {
+        color: SpotOnColors.gray,
+        headline: `${street ?? 'This street'} isn’t on the city’s street cleaning schedule`,
+        details: [
+          'Usually that means it isn’t swept, but it can also be a street the city names differently. Check the posted signs.',
+        ],
+      };
     case 'no-data':
       return {
         color: SpotOnColors.gray,
@@ -161,8 +177,8 @@ function cleaningView(status: CleaningStatus): CleaningView {
   }
 }
 
-function StreetCleaningCard({ status }: { status: CleaningStatus }) {
-  const view = cleaningView(status);
+function StreetCleaningCard({ status, street }: { status: CleaningStatus; street: string | null }) {
+  const view = cleaningView(status, street);
   return (
     <View style={[styles.card, { borderColor: view.color }]}>
       <Text style={styles.cardLabel}>STREET CLEANING</Text>
@@ -280,7 +296,7 @@ export default function HereScreen() {
             )}
 
             <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-            <StreetCleaningCard status={cleaningStatus(data)} />
+            <StreetCleaningCard status={cleaningStatus(data)} street={street} />
             <StreetGradeCard />
           </View>
 

@@ -65,6 +65,10 @@ class SegmentHit:
     direction: Point
     # The nearest point on the geometry itself, in the projection's coordinates.
     foot: Point
+    # How far the point lies beyond either end of the line, measured along the line's
+    # direction (0 when it's alongside the line). Something 40m past the end of a
+    # block's centerline is on the *next* block, however close the endpoint is.
+    beyond_end_m: float = 0.0
 
 
 def _nearest_on_lines(p: Point, lines: list[list[Point]]) -> SegmentHit | None:
@@ -76,19 +80,25 @@ def _nearest_on_lines(p: Point, lines: list[list[Point]]) -> SegmentHit | None:
             if best is None or d < best.distance_m:
                 best = SegmentHit(d, 0, (0.0, 0.0), (x, y))
             continue
-        for (ax, ay), (bx, by) in zip(line, line[1:]):
+        last = len(line) - 2
+        for i, ((ax, ay), (bx, by)) in enumerate(zip(line, line[1:])):
             dx, dy = bx - ax, by - ay
             length_sq = dx * dx + dy * dy
-            if length_sq == 0:
-                t = 0.0
-            else:
-                t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / length_sq))
+            raw_t = 0.0 if length_sq == 0 else ((p[0] - ax) * dx + (p[1] - ay) * dy) / length_sq
+            t = max(0.0, min(1.0, raw_t))
             fx, fy = ax + t * dx, ay + t * dy
             d = math.hypot(p[0] - fx, p[1] - fy)
             if best is None or d < best.distance_m:
                 cross = dx * (p[1] - ay) - dy * (p[0] - ax)
                 length = math.sqrt(length_sq) or 1.0
-                best = SegmentHit(d, (cross > 0) - (cross < 0), (dx / length, dy / length), (fx, fy))
+                # Only the line's two real ends count; clamping at an interior vertex
+                # is just the inside of a bend.
+                beyond = 0.0
+                if i == 0 and raw_t < 0:
+                    beyond = -raw_t * length
+                if i == last and raw_t > 1:
+                    beyond = (raw_t - 1) * length
+                best = SegmentHit(d, (cross > 0) - (cross < 0), (dx / length, dy / length), (fx, fy), beyond)
     return best
 
 
@@ -128,6 +138,18 @@ def nearest_matches(
     limit: int | None = None,
 ) -> list[tuple[float, dict]]:
     """Every row within max_m of (lat, lng), nearest first."""
+    return [(hit.distance_m, row) for hit, row in nearest_hits(rows, geometry_key, lat, lng, max_m, limit)]
+
+
+def nearest_hits(
+    rows: list[dict],
+    geometry_key: str,
+    lat: float,
+    lng: float,
+    max_m: float,
+    limit: int | None = None,
+) -> list[tuple[SegmentHit, dict]]:
+    """Like nearest_matches, with the full SegmentHit for each row."""
     proj = LocalProjection(lat, lng)
     # Cheap prefilter: skip rows whose bounding box doesn't come within max_m of the
     # point. Exact for "can this row possibly be within max_m" (a segment lies inside
@@ -148,6 +170,6 @@ def nearest_matches(
             continue
         hit = _nearest_on_lines((0.0, 0.0), [[proj.project(vlat, vlng) for vlat, vlng in line] for line in lines])
         if hit and hit.distance_m <= max_m:
-            scored.append((hit.distance_m, row))
-    scored.sort(key=lambda pair: pair[0])
+            scored.append((hit, row))
+    scored.sort(key=lambda pair: pair[0].distance_m)
     return scored[:limit] if limit else scored

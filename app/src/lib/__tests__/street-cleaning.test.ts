@@ -36,6 +36,7 @@ function response(overrides: Partial<NearbyResponse>): NearbyResponse {
     blockside: 'North',
     other_side: { side: 'L', blockside: 'South' },
     sweeping: [],
+    sweeping_coverage: 'listed',
     regulations: [],
     meters: [],
     candidates: ['Chestnut St'],
@@ -82,9 +83,21 @@ describe('nextSweeping', () => {
 });
 
 describe('cleaningStatus', () => {
-  it('is no-data when no block of the street was found', () => {
-    expect(cleaningStatus(response({ corridor: null, cnn: null, line: null, side: null, other_side: null }), at(2))).toEqual({
-      kind: 'no-data',
+  const noBlock = { corridor: null, cnn: null, line: null, side: null, other_side: null };
+
+  it('is no-data when nothing was found and there was nothing to go on', () => {
+    expect(cleaningStatus(response({ ...noBlock, sweeping_coverage: 'not_found' }), at(2))).toEqual({ kind: 'no-data' });
+  });
+
+  it("says when the street is on the schedule but this block isn't", () => {
+    expect(cleaningStatus(response({ ...noBlock, sweeping_coverage: 'block_not_listed' }), at(2))).toEqual({
+      kind: 'block-not-on-schedule',
+    });
+  });
+
+  it("says when the street isn't on the schedule at all", () => {
+    expect(cleaningStatus(response({ ...noBlock, sweeping_coverage: 'street_not_listed' }), at(2))).toEqual({
+      kind: 'street-not-on-schedule',
     });
   });
 
