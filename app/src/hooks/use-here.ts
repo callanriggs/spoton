@@ -51,15 +51,20 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
 
     setState('loading');
     try {
-      const [result, geocoded] = await Promise.all([
-        fetchNearby(backendUrl, position.coords.latitude, position.coords.longitude),
-        Location.reverseGeocodeAsync({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        }).catch(() => []),
-      ]);
+      // Reverse-geocode first -- the backend uses this as a hint to anchor every
+      // rule category to the street we've already confirmed, instead of each one
+      // independently re-guessing "which street" from raw point-distance (which is
+      // what let a nearby wider street win right at a corner).
+      const geocoded = await Location.reverseGeocodeAsync({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      }).catch(() => []);
+      const resolvedStreet = geocoded[0]?.street ?? null;
+      setStreet(resolvedStreet);
+
+      const result = await fetchNearby(backendUrl, position.coords.latitude, position.coords.longitude, resolvedStreet);
       setData(result);
-      setStreet(geocoded[0]?.street ?? result.corridor ?? null);
+      if (!resolvedStreet) setStreet(result.corridor ?? null);
       setState('ready');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reach the server.');

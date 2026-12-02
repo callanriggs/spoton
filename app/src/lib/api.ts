@@ -105,9 +105,20 @@ export interface NearbyResponse {
 }
 
 /** The primary lookup: every rule that applies at this exact point, merged into one
- * answer. This is what the app's main "Here" screen calls -- no map rendering needed. */
-export async function fetchNearby(backendUrl: string, lat: number, lng: number): Promise<NearbyResponse> {
-  const res = await fetch(`${backendUrl}/nearby?lat=${lat}&lng=${lng}`);
+ * answer. This is what the app's main "Here" screen calls -- no map rendering needed.
+ *
+ * `street`, when known (from the device's own reverse geocoder), lets the backend
+ * anchor every category to that confirmed street instead of independently re-guessing
+ * "which street" per dataset from raw point-distance alone -- which is what let a
+ * wider nearby street win right at a corner. */
+export async function fetchNearby(
+  backendUrl: string,
+  lat: number,
+  lng: number,
+  street?: string | null,
+): Promise<NearbyResponse> {
+  const streetParam = street ? `&street=${encodeURIComponent(street)}` : '';
+  const res = await fetch(`${backendUrl}/nearby?lat=${lat}&lng=${lng}${streetParam}`);
   if (!res.ok) throw new Error(`/nearby failed: HTTP ${res.status}`);
   return res.json();
 }
