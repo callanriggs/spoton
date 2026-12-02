@@ -1,50 +1,49 @@
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useState } from 'react';
 
-import { DEFAULT_BACKEND_URL, fetchNearby, type NearbyResponse } from '@/lib/api';
+import { type BlockSide, DEFAULT_BACKEND_URL, fetchNearby, type NearbyResponse } from '@/lib/api';
 
 export type HereState = 'requesting-permission' | 'locating' | 'loading' | 'ready' | 'error';
 
-// Reverse-geocoded street name can come back without one indoors/in rural-ish spots;
-// above this accuracy (meters) GPS drift is large enough the matched rules might not
-// actually be for the block the user is standing on.
+// Above this accuracy (meters), GPS drift is large enough that the matched block --
+// and especially which side of it -- might not be where the user actually is.
 const LOW_ACCURACY_THRESHOLD_M = 30;
+
+type Coords = { latitude: number; longitude: number };
 
 /** Drives the main "Here" screen: get the phone's current GPS position, then ask the
  * backend what rules apply right there. No map interaction required.
  *
  * The street name shown to the user comes from the device's own reverse geocoder, not
  * from the backend's rule data -- a block can have zero scheduled sweeping/meters/
- * regulations and still be a real, named street, so naming it from whichever rule
- * dataset happened to have the nearest match would silently say "Unknown street" for
- * perfectly ordinary blocks. */
+ * regulations and still be a real, named street. */
 export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
   const [state, setState] = useState<HereState>('requesting-permission');
   const [data, setData] = useState<NearbyResponse | null>(null);
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [coords, setCoords] = useState<Coords | null>(null);
   const [street, setStreet] = useState<string | null>(null);
   const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** `streetOverride` / `side` are the user's manual corrections; without a street
+   * override, the device's reverse geocode supplies the street hint. */
   const loadNearby = useCallback(
-    async (latitude: number, longitude: number, streetOverride?: string | null) => {
+    async (latitude: number, longitude: number, streetOverride?: string | null, side?: BlockSide | null) => {
       setState('loading');
       setError(null);
       try {
         let resolvedStreet = streetOverride ?? null;
         if (!streetOverride) {
           // Reverse-geocode first -- the backend uses this as a hint to anchor every
-          // rule category to the street we've already confirmed, instead of each
-          // one independently re-guessing "which street" from raw point-distance
-          // (which is what let a nearby wider street win right at a corner).
+          // rule category to the street we've already confirmed, instead of guessing
+          // "which street" from raw distance (a wide street can win at a corner).
           const geocoded = await Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []);
           resolvedStreet = geocoded[0]?.street ?? null;
         }
-        setStreet(resolvedStreet);
 
-        const result = await fetchNearby(backendUrl, latitude, longitude, resolvedStreet);
+        const result = await fetchNearby(backendUrl, latitude, longitude, resolvedStreet, side);
         setData(result);
-        if (!resolvedStreet) setStreet(result.corridor ?? null);
+        setStreet(resolvedStreet ?? result.corridor ?? null);
         setState('ready');
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Could not reach the server.');
@@ -54,11 +53,8 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     [backendUrl],
   );
 
-  const refresh = useCallback(async () => {
-    setError(null);
-    setState('requesting-permission');
-
-    const { status } = await Location.requestForegroundPermissionsAsync();
+  /** Given the location-permission answer, get a fresh GPS fix and look it up. */
+  const locateAndLoad = useCallback(async ({ status }: Location.LocationPermissionResponse) => {
     if (status !== 'granted') {
       setError('Location access is needed to tell you the rules for where you are.');
       setState('error');
@@ -68,7 +64,7 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     setState('locating');
     let position: Location.LocationObject;
     try {
-      position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not get your location.');
       setState('error');
@@ -80,8 +76,15 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     await loadNearby(position.coords.latitude, position.coords.longitude);
   }, [loadNearby]);
 
+  const refresh = useCallback(() => {
+    setError(null);
+    setState('requesting-permission');
+    return Location.requestForegroundPermissionsAsync().then(locateAndLoad);
+  }, [locateAndLoad]);
+
   /** Manual override for when the auto-match (or the geocoder hint it's anchored to)
-   * picked the wrong street -- re-runs the same lookup with an explicit choice. */
+   * picked the wrong street -- re-runs the same lookup with an explicit choice. The
+   * side is worked out afresh, since it's relative to the new street. */
   const selectStreet = useCallback(
     (name: string) => {
       if (!coords) return;
@@ -90,11 +93,23 @@ export function useHere(backendUrl: string = DEFAULT_BACKEND_URL) {
     [coords, loadNearby],
   );
 
+  /** Manual override for which side of the street the user is on: GPS is often only
+   * good to 5-10m, about half a street's width. Keeps the current street. */
+  const selectSide = useCallback(
+    (side: BlockSide) => {
+      if (!coords) return;
+      loadNearby(coords.latitude, coords.longitude, street, side);
+    },
+    [coords, street, loadNearby],
+  );
+
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    // Initial state is already 'requesting-permission'; everything else is set once
+    // the permission answer comes back.
+    Location.requestForegroundPermissionsAsync().then(locateAndLoad);
+  }, [locateAndLoad]);
 
   const lowAccuracy = accuracyMeters !== null && accuracyMeters > LOW_ACCURACY_THRESHOLD_M;
 
-  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh, selectStreet };
+  return { state, data, coords, street, accuracyMeters, lowAccuracy, error, refresh, selectStreet, selectSide };
 }

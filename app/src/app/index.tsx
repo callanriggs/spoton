@@ -56,14 +56,28 @@ function PermitZoneCard({ badge }: { badge: PermitBadge }) {
     <View style={styles.card}>
       <Text style={styles.cardLabel}>PARKING PERMIT ZONE</Text>
       {badge.kind === 'permit' && (
-        <View style={styles.permitCircle}>
-          <Text style={styles.permitCircleText}>{badge.letter}</Text>
-        </View>
+        <>
+          <View style={styles.permitRow}>
+            {badge.areas.map((area) => (
+              <View key={area} style={styles.permitCircle}>
+                <Text style={styles.permitCircleText}>{area}</Text>
+              </View>
+            ))}
+          </View>
+          {badge.timeLimit && (
+            <Text style={styles.detailText}>
+              {`${badge.timeLimit.label} limit${badge.timeLimit.when ? `, ${badge.timeLimit.when}` : ''}, unless you have an Area ${badge.areas.join(' / ')} permit`}
+            </Text>
+          )}
+        </>
       )}
       {badge.kind === 'time-limit' && (
-        <View style={styles.timeLimitBadge}>
-          <Text style={styles.timeLimitBadgeText}>{badge.hours} HR LIMIT</Text>
-        </View>
+        <>
+          <View style={styles.timeLimitBadge}>
+            <Text style={styles.timeLimitBadgeText}>{badge.timeLimit.label} LIMIT</Text>
+          </View>
+          {badge.timeLimit.when && <Text style={styles.detailText}>{badge.timeLimit.when}</Text>}
+        </>
       )}
       {badge.kind === 'none' && (
         <Text style={styles.neutralText}>{'✅ No permit required'}</Text>
@@ -93,6 +107,13 @@ function StreetGradeCard() {
   );
 }
 
+function sideLabel(blockside: string | null): string {
+  if (!blockside) return 'This side of the street';
+  // DataSF writes diagonal sides as "NorthEast"; show "North-east".
+  const readable = blockside.replace(/([a-z])([A-Z])/, (_, a: string, b: string) => `${a}-${b.toLowerCase()}`);
+  return `${readable} side of the street`;
+}
+
 function showStreetPicker(candidates: string[], onSelect: (name: string) => void) {
   Alert.alert('Not the right street?', 'Pick the correct one:', [
     ...candidates.map((name) => ({ text: name, onPress: () => onSelect(name) })),
@@ -101,7 +122,7 @@ function showStreetPicker(candidates: string[], onSelect: (name: string) => void
 }
 
 export default function HereScreen() {
-  const { state, data, coords, street, lowAccuracy, error, refresh, selectStreet } = useHere();
+  const { state, data, coords, street, lowAccuracy, error, refresh, selectStreet, selectSide } = useHere();
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -134,6 +155,18 @@ export default function HereScreen() {
             <Pressable onPress={() => showStreetPicker(data.candidates, selectStreet)}>
               <Text style={styles.fixLink}>{'Not this street? Tap to fix'}</Text>
             </Pressable>
+          )}
+          {data.side && (
+            <View style={styles.sideRow}>
+              <Text style={styles.sideText}>{sideLabel(data.blockside)}</Text>
+              {data.other_side && (
+                <Pressable onPress={() => selectSide(data.other_side!.side)} hitSlop={8}>
+                  <Text style={styles.fixLink}>
+                    {data.other_side.blockside ? `Switch to ${data.other_side.blockside.toLowerCase()} side` : 'Switch side'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
           )}
           {lowAccuracy && (
             <Text style={styles.warningText}>
@@ -194,6 +227,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
   },
+  sideRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+  sideText: { color: SpotOnColors.navyMuted, fontSize: 15, fontWeight: '600' },
+  detailText: { color: SpotOnColors.navyMuted, fontSize: 14 },
+  permitRow: { flexDirection: 'row', gap: 8 },
   neutralText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '600' },
   urgencyText: { fontSize: 16, fontWeight: '700' },
   permitCircle: {

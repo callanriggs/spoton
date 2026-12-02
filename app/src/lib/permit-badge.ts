@@ -1,19 +1,64 @@
 import type { RegulationRow } from '@/lib/api';
 
 export type PermitBadge =
-  | { kind: 'permit'; letter: string }
-  | { kind: 'time-limit'; hours: string }
+  | { kind: 'permit'; areas: string[]; timeLimit: TimeLimit | null }
+  | { kind: 'time-limit'; timeLimit: TimeLimit }
   | { kind: 'none' };
+
+export interface TimeLimit {
+  /** "2 HR", "30 MIN" */
+  label: string;
+  /** "M-F 8am-6pm", when the data has it. */
+  when: string | null;
+}
+
+/** RPP area codes that mean "not in an RPP area". Everything else is a real area,
+ * including 'N' (Inner Richmond) -- reading 'N' as "no" told everyone in Area N they
+ * needed no permit. '0' appears on two rows and isn't a real area. */
+const NOT_AN_AREA = new Set(['', '0']);
+
+function permitAreas(row: RegulationRow): string[] {
+  return [row.rpparea1, row.rpparea2, row.rpparea3]
+    .map((area) => area?.trim().toUpperCase() ?? '')
+    .filter((area) => !NOT_AN_AREA.has(area));
+}
+
+function isTimeLimitRow(row: RegulationRow): boolean {
+  return /^time limited$/i.test(row.regulation?.trim() ?? '');
+}
+
+function formatHours(hrlimit: string | undefined): string | null {
+  const hours = Number(hrlimit);
+  // hrlimit is "0" on rows that aren't time limits at all (no oversized vehicles,
+  // government permit), so only a positive number is a real limit.
+  if (!Number.isFinite(hours) || hours <= 0) return null;
+  if (hours < 1) return `${Math.round(hours * 60)} MIN`;
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} HR`;
+}
+
+function timeLimitOf(row: RegulationRow): TimeLimit | null {
+  if (!isTimeLimitRow(row)) return null;
+  const label = formatHours(row.hrlimit);
+  if (!label) return null;
+  const hours = row.from_time && row.to_time ? `${row.from_time}-${row.to_time}` : null;
+  const when = [row.days, hours].filter(Boolean).join(' ') || null;
+  return { label, when };
+}
 
 /** The one thing shown first on the "Here" screen: the posted permit zone, mirroring
  * the actual street sign (a letter) when there's RPP, or the plain time limit when
- * there's a regulation but no permit requirement. */
+ * there's a time limit but no permit area. `regulations` are nearest first and
+ * already limited to the user's side of the block. */
 export function getPermitBadge(regulations: RegulationRow[]): PermitBadge {
-  const permitRow = regulations.find((r) => r.rpparea1 && r.rpparea1 !== 'N');
-  if (permitRow) return { kind: 'permit', letter: permitRow.rpparea1 };
+  const permitRow = regulations.find((r) => permitAreas(r).length > 0);
+  if (permitRow) {
+    return { kind: 'permit', areas: permitAreas(permitRow), timeLimit: timeLimitOf(permitRow) };
+  }
 
-  const timeLimitRow = regulations.find((r) => r.hrlimit);
-  if (timeLimitRow) return { kind: 'time-limit', hours: timeLimitRow.hrlimit };
+  for (const row of regulations) {
+    const timeLimit = timeLimitOf(row);
+    if (timeLimit) return { kind: 'time-limit', timeLimit };
+  }
 
   return { kind: 'none' };
 }

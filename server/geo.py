@@ -1,14 +1,22 @@
 """Point-to-geometry distance helpers for the nearest-segment lookup.
 
-Distance to a line is approximated as the minimum distance to any of its vertices
-(not true point-to-segment distance) -- SF blocks are short enough, and sweeping/
-regulation geometries dense enough in vertices, that this is a good enough
-approximation for "which block is the user standing on" without needing a real
-geometry library.
+Distances are true point-to-segment distances in a local flat projection (meters
+east/north of a reference point). At city scale over a few hundred meters, the error
+against a proper geodesic is well under a centimeter.
+
+This used to measure only to a line's *vertices*. That breaks badly here: 76% of SF
+centerline blocks have just two vertices (one per intersection), and the median
+block is ~100m long, so someone standing mid-block was ~50m from their own street
+while a cross street's corner vertex could be closer. That is what kept making the
+wrong street win.
 """
 import math
+from dataclasses import dataclass
 
 EARTH_RADIUS_M = 6371000
+_M_PER_DEG_LAT = math.pi * EARTH_RADIUS_M / 180
+
+Point = tuple[float, float]  # (x, y) meters in a local projection
 
 
 def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -19,35 +27,96 @@ def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(a))
 
 
-def geometry_vertices(geometry: dict | None) -> list[tuple[float, float]]:
-    """Every (lat, lng) vertex in a GeoJSON Point/LineString/MultiLineString."""
+class LocalProjection:
+    """Equirectangular projection centered on a reference point: x meters east, y
+    meters north."""
+
+    def __init__(self, lat0: float, lng0: float):
+        self.lat0, self.lng0 = lat0, lng0
+        self.m_per_deg_lng = _M_PER_DEG_LAT * math.cos(math.radians(lat0))
+
+    def project(self, lat: float, lng: float) -> Point:
+        return ((lng - self.lng0) * self.m_per_deg_lng, (lat - self.lat0) * _M_PER_DEG_LAT)
+
+
+def geometry_lines(geometry: dict | None) -> list[list[tuple[float, float]]]:
+    """Every polyline in a GeoJSON Point/LineString/MultiLineString, as lists of
+    (lat, lng). A Point is a one-vertex "line"."""
     if not geometry:
         return []
     kind = geometry.get("type")
-    coords = geometry.get("coordinates", [])
+    coords = geometry.get("coordinates") or []
     if kind == "Point":
         lng, lat = coords
-        return [(lat, lng)]
+        return [[(lat, lng)]]
     if kind == "LineString":
-        return [(lat, lng) for lng, lat in coords]
+        return [[(lat, lng) for lng, lat in coords]]
     if kind == "MultiLineString":
-        return [(lat, lng) for line in coords for lng, lat in line]
+        return [[(lat, lng) for lng, lat in line] for line in coords]
     return []
 
 
-def min_distance_to_geometry(lat: float, lng: float, geometry: dict | None) -> float:
-    return min((haversine_m(lat, lng, vlat, vlng) for vlat, vlng in geometry_vertices(geometry)), default=math.inf)
+@dataclass
+class SegmentHit:
+    distance_m: float
+    # +1 if the point is left of the line's digitized direction, -1 if right, 0 if on it.
+    side: int
+    # Unit direction (x east, y north) of the segment the point is nearest to.
+    direction: Point
+    # The nearest point on the geometry itself, in the projection's coordinates.
+    foot: Point
 
 
-def min_distance_between_geometries(geometry_a: dict | None, geometry_b: dict | None) -> float:
-    """Vertex-to-vertex approximation of the distance between two geometries --
-    same approximation philosophy as min_distance_to_geometry, just anchored to a
-    line instead of a single point."""
-    vertices_a = geometry_vertices(geometry_a)
-    vertices_b = geometry_vertices(geometry_b)
-    if not vertices_a or not vertices_b:
-        return math.inf
-    return min(haversine_m(alat, alng, blat, blng) for alat, alng in vertices_a for blat, blng in vertices_b)
+def _nearest_on_lines(p: Point, lines: list[list[Point]]) -> SegmentHit | None:
+    best: SegmentHit | None = None
+    for line in lines:
+        if len(line) == 1:
+            (x, y) = line[0]
+            d = math.hypot(p[0] - x, p[1] - y)
+            if best is None or d < best.distance_m:
+                best = SegmentHit(d, 0, (0.0, 0.0), (x, y))
+            continue
+        for (ax, ay), (bx, by) in zip(line, line[1:]):
+            dx, dy = bx - ax, by - ay
+            length_sq = dx * dx + dy * dy
+            if length_sq == 0:
+                t = 0.0
+            else:
+                t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / length_sq))
+            fx, fy = ax + t * dx, ay + t * dy
+            d = math.hypot(p[0] - fx, p[1] - fy)
+            if best is None or d < best.distance_m:
+                cross = dx * (p[1] - ay) - dy * (p[0] - ax)
+                length = math.sqrt(length_sq) or 1.0
+                best = SegmentHit(d, (cross > 0) - (cross < 0), (dx / length, dy / length), (fx, fy))
+    return best
+
+
+def _project_lines(proj: LocalProjection, geometry: dict | None) -> list[list[Point]]:
+    return [[proj.project(lat, lng) for lat, lng in line] for line in geometry_lines(geometry)]
+
+
+def nearest_on_geometry(lat: float, lng: float, geometry: dict | None) -> SegmentHit | None:
+    """Distance from a point to a geometry, which side of it the point is on, and the
+    direction of the nearest segment. None for an empty geometry."""
+    proj = LocalProjection(lat, lng)
+    return _nearest_on_lines((0.0, 0.0), _project_lines(proj, geometry))
+
+
+def distance_to_geometry(lat: float, lng: float, geometry: dict | None) -> float:
+    hit = nearest_on_geometry(lat, lng, geometry)
+    return hit.distance_m if hit else math.inf
+
+
+def side_of_line(lat: float, lng: float, geometry: dict | None) -> str | None:
+    """'L' or 'R': which side of the line's digitized direction the point is on --
+    the same convention as the sweeping dataset's `cnnrightleft` (checked against the
+    data: 13,710 of 13,712 east-west blocks agree with their North/South label). None
+    if the point sits exactly on the line or the geometry is empty."""
+    hit = nearest_on_geometry(lat, lng, geometry)
+    if not hit or hit.side == 0:
+        return None
+    return "L" if hit.side > 0 else "R"
 
 
 def nearest_matches(
@@ -59,22 +128,26 @@ def nearest_matches(
     limit: int | None = None,
 ) -> list[tuple[float, dict]]:
     """Every row within max_m of (lat, lng), nearest first."""
-    scored = ((min_distance_to_geometry(lat, lng, row.get(geometry_key)), row) for row in rows)
-    within_range = sorted((pair for pair in scored if pair[0] <= max_m), key=lambda pair: pair[0])
-    return within_range[:limit] if limit else within_range
-
-
-def nearest_matches_to_geometry(
-    rows: list[dict],
-    geometry_key: str,
-    reference_geometry: dict,
-    max_m: float,
-    limit: int | None = None,
-) -> list[tuple[float, dict]]:
-    """Like nearest_matches, but anchored to a reference geometry (e.g. the street
-    segment we've already identified) instead of a raw point -- keeps results
-    consistent with a specific street rather than re-litigating "which street" per
-    dataset, which is what let a nearby wider street win by raw point-distance."""
-    scored = ((min_distance_between_geometries(reference_geometry, row.get(geometry_key)), row) for row in rows)
-    within_range = sorted((pair for pair in scored if pair[0] <= max_m), key=lambda pair: pair[0])
-    return within_range[:limit] if limit else within_range
+    proj = LocalProjection(lat, lng)
+    # Cheap prefilter: skip rows whose bounding box doesn't come within max_m of the
+    # point. Exact for "can this row possibly be within max_m" (a segment lies inside
+    # its own bounding box), so it never drops a real match -- even a long two-vertex
+    # line whose endpoints are both far away.
+    max_dlat = max_m / _M_PER_DEG_LAT
+    max_dlng = max_m / proj.m_per_deg_lng
+    scored = []
+    for row in rows:
+        lines = geometry_lines(row.get(geometry_key))
+        lats = [vlat for line in lines for vlat, _ in line]
+        lngs = [vlng for line in lines for _, vlng in line]
+        if not lats:
+            continue
+        if min(lats) - max_dlat > lat or max(lats) + max_dlat < lat:
+            continue
+        if min(lngs) - max_dlng > lng or max(lngs) + max_dlng < lng:
+            continue
+        hit = _nearest_on_lines((0.0, 0.0), [[proj.project(vlat, vlng) for vlat, vlng in line] for line in lines])
+        if hit and hit.distance_m <= max_m:
+            scored.append((hit.distance_m, row))
+    scored.sort(key=lambda pair: pair[0])
+    return scored[:limit] if limit else scored

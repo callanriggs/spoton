@@ -24,7 +24,10 @@ export interface SweepingRow {
   cnn: string;
   corridor: string;
   limits: string;
-  blockside: string;
+  /** Which side of the centerline's digitized direction: 'L' or 'R'. */
+  cnnrightleft: 'L' | 'R';
+  /** Compass label for the side ("North", "SouthWest", ...); missing on some rows. */
+  blockside?: string;
   fullname: string;
   weekday: string;
   fromhour: string;
@@ -37,15 +40,23 @@ export interface SweepingRow {
   line: GeoJsonLineString;
 }
 
+/** DataSF leaves fields out of a row entirely when they're blank, so most of these
+ * can be missing. */
 export interface RegulationRow {
   objectid: string;
-  regulation: string;
-  days: string;
-  from_time: string;
-  to_time: string;
-  rpparea1: string;
-  hrlimit: string;
-  exceptions: string;
+  regulation?: string;
+  days?: string;
+  from_time?: string;
+  to_time?: string;
+  /** Residential permit area letter(s), e.g. "A", "N", "HV". 'N' is a real area
+   * (Inner Richmond), not "no". Missing when the block isn't in an RPP area. */
+  rpparea1?: string;
+  rpparea2?: string;
+  rpparea3?: string;
+  /** Hours, as a decimal string ("2", "0.5"). "0" on rows that aren't time limits
+   * (no oversized vehicles, government permit, ...). */
+  hrlimit?: string;
+  exceptions?: string;
   shape: GeoJsonMultiLineString;
 }
 
@@ -96,10 +107,22 @@ export function fetchMeters(backendUrl: string, bounds: Bounds): Promise<MeterRo
   return getJson(backendUrl, '/meters', bounds);
 }
 
+export type BlockSide = 'L' | 'R';
+
 export interface NearbyResponse {
   corridor: string | null;
   cnn: string | null;
+  /** Which side of the matched block the user is on -- worked out from which side of
+   * the centerline the GPS point falls, unless the user picked it. Null when no block
+   * was matched. */
+  side: BlockSide | null;
+  /** Compass label for that side ("North", ...), when known. */
+  blockside: string | null;
+  /** The opposite side, for a "wrong side? switch" control. */
+  other_side: { side: BlockSide; blockside: string | null } | null;
+  /** Sweeping schedule for the user's side of the block only. */
   sweeping: SweepingRow[];
+  /** Regulations along the user's side of the block, nearest first. */
   regulations: RegulationRow[];
   meters: MeterRow[];
   /** Distinct nearby street names, nearest first -- for a "not the right street?"
@@ -119,9 +142,12 @@ export async function fetchNearby(
   lat: number,
   lng: number,
   street?: string | null,
+  side?: BlockSide | null,
 ): Promise<NearbyResponse> {
-  const streetParam = street ? `&street=${encodeURIComponent(street)}` : '';
-  const res = await fetch(`${backendUrl}/nearby?lat=${lat}&lng=${lng}${streetParam}`);
+  const params = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+  if (street) params.set('street', street);
+  if (side) params.set('side', side);
+  const res = await fetch(`${backendUrl}/nearby?${params}`);
   if (!res.ok) throw new Error(`/nearby failed: HTTP ${res.status}`);
   return res.json();
 }

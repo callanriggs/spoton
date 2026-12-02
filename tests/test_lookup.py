@@ -1,0 +1,91 @@
+import pytest
+
+from server.lookup import Datasets, lookup
+from tests.fixtures import ELM, ll, regulation_rows, sweep_row, sweeping_rows
+
+
+@pytest.fixture
+def data():
+    return Datasets(sweeping=sweeping_rows(), regulations=regulation_rows(), meters=[])
+
+
+def weekdays(result):
+    return sorted(row["weekday"] for row in result["sweeping"])
+
+
+def reg_ids(result):
+    return [row["objectid"] for row in result["regulations"]]
+
+
+class TestBlockSide:
+    def test_north_side_gets_only_north_sides_schedule(self, data):
+        result = lookup(data, *ll(100, 6), street="Elm Street")
+        assert (result["corridor"], result["side"], result["blockside"]) == ("Elm St", "L", "North")
+        assert weekdays(result) == ["Mon"]
+        assert result["other_side"] == {"side": "R", "blockside": "South"}
+
+    def test_south_side_gets_only_south_sides_schedule(self, data):
+        result = lookup(data, *ll(100, -6), street="Elm Street")
+        assert (result["side"], result["blockside"]) == ("R", "South")
+        assert weekdays(result) == ["Tues"]
+
+    def test_manual_side_override_wins(self, data):
+        result = lookup(data, *ll(100, 6), street="Elm Street", side="R")
+        assert (result["side"], result["blockside"]) == ("R", "South")
+        assert weekdays(result) == ["Tues"]
+
+    def test_side_without_sweeping_is_empty_but_still_labeled(self, data):
+        # 03rd Ave only has rows for its north (L) side.
+        result = lookup(data, *ll(100, 394), street="3rd Avenue")
+        assert result["side"] == "R"
+        assert result["sweeping"] == []
+        assert result["blockside"] == "South"
+
+    def test_rows_missing_blockside_dont_break_anything(self):
+        rows = [
+            sweep_row("100", "Elm St", "L", None, "Mon", ELM),
+            sweep_row("100", "Elm St", "R", "South", "Tues", ELM),
+        ]
+        result = lookup(Datasets(sweeping=rows, regulations=[], meters=[]), *ll(100, 6))
+        assert (result["side"], result["blockside"]) == ("L", "North")
+        assert weekdays(result) == ["Mon"]
+
+
+class TestStreetHint:
+    def test_zero_padded_numbered_street_matches(self, data):
+        result = lookup(data, *ll(100, 406), street="3rd Avenue")
+        assert result["corridor"] == "03rd Ave"
+        assert weekdays(result) == ["Fri"]
+
+    def test_hint_picks_the_cross_street_even_when_another_is_nearer(self, data):
+        # 3m from Oak, 5m from Elm -- but the device says Elm.
+        result = lookup(data, *ll(3, 5), street="Elm Street")
+        assert result["corridor"] == "Elm St"
+        assert set(result["candidates"]) == {"Elm St", "Oak Ave"}
+
+    def test_no_hint_takes_the_nearest(self, data):
+        assert lookup(data, *ll(3, 5))["corridor"] == "Oak Ave"
+
+    def test_unmatched_hint_never_substitutes_another_streets_data(self, data):
+        result = lookup(data, *ll(100, 6), street="Pine Street")
+        assert result["corridor"] is None
+        assert result["sweeping"] == []
+        assert result["side"] is None and result["other_side"] is None
+        assert "Elm St" in result["candidates"]
+
+
+class TestRegulations:
+    def test_only_regulations_on_the_users_side(self, data):
+        assert reg_ids(lookup(data, *ll(100, 6), street="Elm Street")) == ["elm-north"]
+        assert reg_ids(lookup(data, *ll(100, -6), street="Elm Street")) == ["elm-south"]
+
+    def test_cross_street_regulation_at_the_corner_is_excluded(self, data):
+        # Near the corner, Oak's east-curb regulation is only ~8m away -- closer than
+        # it is to plenty of real curbs -- but it runs across Elm, not along it.
+        assert reg_ids(lookup(data, *ll(15, 5), street="Elm Street")) == ["elm-north"]
+
+    def test_no_anchor_falls_back_to_nearest(self, data):
+        # No sweeping block of the hinted street nearby: nearest regulations are still
+        # returned, since none at all would read as "no permit needed".
+        result = lookup(data, *ll(100, 6), street="Pine Street")
+        assert reg_ids(result)[0] == "elm-north"
