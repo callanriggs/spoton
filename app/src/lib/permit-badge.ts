@@ -5,8 +5,8 @@ export type PermitBadge =
       kind: 'permit';
       /** The block's own RPP area -- what the sign shows. */
       area: string;
-      /** Other areas whose permits the city data says are also accepted here
-       * (rpparea2/rpparea3, on blocks along area boundaries). */
+      /** Other areas whose permits are also valid here (rpparea2/rpparea3, on blocks
+       * along area boundaries -- confirmed on site for Chestnut St by Van Ness, A + M). */
       alsoAccepted: string[];
       timeLimit: TimeLimit | null;
     }

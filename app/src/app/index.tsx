@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StreetPicker } from '@/components/street-picker';
 import { SpotOnColors } from '@/constants/colors';
+import { PERMIT_AREA_TEXT_COLOR, permitAreaColor } from '@/constants/permit-area-colors';
 import { useHere } from '@/hooks/use-here';
 import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
 import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
@@ -69,17 +70,16 @@ function PermitZoneCard({ badge }: { badge: PermitBadge }) {
       <Text style={styles.cardLabel}>PARKING PERMIT ZONE</Text>
       {badge.kind === 'permit' && (
         <>
-          <View style={styles.permitCircle}>
-            <Text style={styles.permitCircleText}>{badge.area}</Text>
+          <View style={styles.permitRow}>
+            {[badge.area, ...badge.alsoAccepted].map((area) => (
+              <View key={area} style={[styles.permitCircle, { backgroundColor: permitAreaColor(area) }]}>
+                <Text style={[styles.permitCircleText, { color: PERMIT_AREA_TEXT_COLOR }]}>{area}</Text>
+              </View>
+            ))}
           </View>
           {badge.timeLimit && (
             <Text style={styles.detailText}>
-              {`${badge.timeLimit.label} limit${badge.timeLimit.when ? `, ${badge.timeLimit.when}` : ''}, unless you have an Area ${badge.area} permit`}
-            </Text>
-          )}
-          {badge.alsoAccepted.length > 0 && (
-            <Text style={styles.detailText}>
-              {`City data also lists Area ${badge.alsoAccepted.join(' and ')} permits as valid here. Check the sign if you're relying on one.`}
+              {`${badge.timeLimit.label} limit${badge.timeLimit.when ? `, ${badge.timeLimit.when}` : ''}, unless you have an Area ${[badge.area, ...badge.alsoAccepted].join(' or ')} permit`}
             </Text>
           )}
         </>
@@ -383,11 +383,15 @@ const styles = StyleSheet.create({
   detailText: { color: SpotOnColors.navyMuted, fontSize: 14 },
   neutralText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '600' },
   urgencyText: { fontSize: 16, fontWeight: '700' },
+  permitRow: { flexDirection: 'row', gap: 8 },
   permitCircle: {
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: SpotOnColors.red,
+    // The map's fills are light (yellow, pale pink); an outline keeps them visible on
+    // the card's light background.
+    borderWidth: 1.5,
+    borderColor: 'rgba(15, 42, 74, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
   },
