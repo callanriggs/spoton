@@ -17,6 +17,7 @@ Two quirks of the data handled here:
     of its own (corner and driveway gaps).
 """
 import math
+import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -90,12 +91,22 @@ def _is_generic_no_parking(rule: dict) -> bool:
 OPEN_ENDED_MS = 4_000_000_000_000
 
 
+_TIME = re.compile(r"(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?", re.IGNORECASE)
+
+
 def _hhmm(value: str | None, default: str) -> str:
-    """"8:00:00" -> "08:00"; the data mixes formats."""
-    if not value:
+    """"8:00:00" -> "08:00", "12/30/1899 4:00:00 PM" -> "16:00" (a spreadsheet-style
+    date some rows carry); the data mixes formats. Anything unreadable falls back to
+    `default` rather than failing the whole lookup."""
+    match = _TIME.search(value or "")
+    if not match:
         return default
-    hours, minutes = (value.split(":") + ["0"])[:2]
-    return f"{int(hours):02d}:{int(minutes):02d}"
+    hours, minutes, period = int(match[1]), int(match[2]), (match[3] or "").upper()
+    if period == "PM" and hours < 12:
+        hours += 12
+    elif period == "AM" and hours == 12:
+        hours = 0
+    return f"{hours:02d}:{minutes:02d}" if hours < 24 and minutes < 60 else default
 
 
 def _activity(value: str | None) -> str | None:
@@ -148,7 +159,9 @@ def zone_rules(zone: dict, policies: dict[str, dict], now_ms: float | None = Non
                 rules.append(entry)
     has_parking = any(r["activity"] == "parking" for r in rules)
     # The generic all-day "no parking" contradicts a zone's own parking rules (it's on
-    # ordinary 2-hour spaces); it only stands where nothing else says parking is OK.
+    # ordinary 2-hour spaces); it only stands where nothing else says parking is OK:
+    # a red curb (confirmed at Chestnut & Polk), or no parking at all (Van Ness west,
+    # which also has posted cleaning hours, so those don't count as parking).
     rules = [r for r in rules if not (r["generic"] and has_parking)]
     for r in rules:
         del r["generic"]

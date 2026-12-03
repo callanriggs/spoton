@@ -12,6 +12,8 @@ import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
 import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
 import type { NearbyResponse } from '@/lib/api';
 import { curbView } from '@/lib/curb';
+import { appNow, TEST_DATE } from '@/lib/clock';
+import { type Holiday, sfHoliday } from '@/lib/holidays';
 import { type CleaningStatus, cleaningStatus, formatShortDate } from '@/lib/street-cleaning';
 import { type GradeView, gradeView } from '@/lib/street-grade';
 
@@ -72,10 +74,16 @@ function MapThumbnail({
   );
 }
 
-function PermitZoneCard({ badge }: { badge: PermitBadge }) {
+function PermitZoneCard({ badge, holiday }: { badge: PermitBadge; holiday: Holiday | null }) {
+  const limited = (badge.kind === 'permit' && badge.timeLimit) || badge.kind === 'time-limit';
   return (
     <View style={styles.card}>
       <Text style={styles.cardLabel}>PARKING PERMIT ZONE</Text>
+      {holiday && limited && (
+        <Text style={[styles.urgencyText, { color: SpotOnColors.green }]}>
+          {`✅ Time limits aren't enforced today (${holiday.name})`}
+        </Text>
+      )}
       {badge.kind === 'permit' && (
         <>
           <View style={styles.permitRow}>
@@ -115,6 +123,20 @@ function PermitZoneCard({ badge }: { badge: PermitBadge }) {
   );
 }
 
+/** What SFMTA relaxes today, in one line (lib/holidays.ts has the rules). */
+function HolidayBanner({ holiday }: { holiday: Holiday }) {
+  const relaxed =
+    holiday.tier === 'full'
+      ? "Street cleaning, meters and time limits aren't enforced today."
+      : "Daytime street cleaning and time limits aren't enforced today. Meters are.";
+  return (
+    <View style={styles.holidayBanner}>
+      <Text style={styles.holidayTitle}>{`🎉 ${holiday.name}`}</Text>
+      <Text style={styles.detailText}>{`${relaxed} Red, blue and no-parking zones still are.`}</Text>
+    </View>
+  );
+}
+
 interface CleaningView {
   color: string;
   headline: string;
@@ -129,15 +151,17 @@ function cleaningView(status: CleaningStatus): CleaningView {
   switch (status.kind) {
     case 'scheduled': {
       const when = `${formatShortDate(status.date)} · ${status.window}`;
-      const details = [...(status.daysUntil > 1 ? [`Next: ${when}`] : []), ...status.schedule];
+      // A regular cleaning day lost to a holiday, so the user isn't left wondering.
+      const skipped = status.skipped ? [`No cleaning ${formatShortDate(status.skipped.date)} (${status.skipped.name})`] : [];
+      const details = [...skipped, ...(status.daysUntil > 1 ? [`Next: ${when}`] : []), ...status.schedule];
       if (status.inProgress) {
         return { color: SpotOnColors.red, headline: `\u{1F6A8} Street cleaning now (${status.window})`, details: status.schedule };
       }
       if (status.daysUntil === 0) {
-        return { color: SpotOnColors.red, headline: `\u{1F6A8} Street cleaning today, ${status.window}`, details: status.schedule };
+        return { color: SpotOnColors.red, headline: `\u{1F6A8} Street cleaning today, ${status.window}`, details: [...skipped, ...status.schedule] };
       }
       if (status.daysUntil === 1) {
-        return { color: SpotOnColors.orange, headline: `⚠️ Street cleaning tomorrow, ${status.window}`, details: status.schedule };
+        return { color: SpotOnColors.orange, headline: `⚠️ Street cleaning tomorrow, ${status.window}`, details: [...skipped, ...status.schedule] };
       }
       if (status.daysUntil <= 3) {
         return { color: SpotOnColors.yellow, headline: `⏳ Street cleaning in ${status.daysUntil} days`, details };
@@ -242,8 +266,11 @@ export default function HereScreen() {
   // Once there's a result on screen, keep it there through re-lookups (street or side
   // switch, Refresh) and show a small "updating" note instead of a full-screen
   // spinner -- tearing the screen down also recreated the map each time.
+  // Today's SF parking holiday, if any: it relaxes cleaning, time limits and some curbs.
+  const now = appNow();
+  const holiday = sfHoliday(now);
   // What the curb says right now (re-worked out on each render, i.e. each lookup).
-  const curb = data && data.street_found !== false ? curbView(data.curb, new Date()) : null;
+  const curb = data && data.street_found !== false ? curbView(data.curb, now) : null;
 
   const busy = state === 'requesting-permission' || state === 'locating' || state === 'loading';
   const showContent = state !== 'error' && data !== null && coords !== null;
@@ -280,6 +307,10 @@ export default function HereScreen() {
               <Text style={styles.statusText}>{statusMessage}</Text>
             </View>
           )}
+          {TEST_DATE && (
+            <Text style={styles.testBanner}>{`TEST DATE (EXPO_PUBLIC_TEST_DATE) — ${TEST_DATE.toLocaleString()}`}</Text>
+          )}
+          {holiday && <HolidayBanner holiday={holiday} />}
           {usingTestLocation && (
             <Text style={styles.testBanner}>{'TEST LOCATION (EXPO_PUBLIC_TEST_LOCATION) — not your real GPS'}</Text>
           )}
@@ -319,8 +350,8 @@ export default function HereScreen() {
                 {curb && <CurbCard view={curb} />}
                 {/* When the curb itself rules parking out, permit and cleaning are moot. */}
                 <View style={[styles.results, curb?.blocking && styles.moot]}>
-                  <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-                  <StreetCleaningCard status={cleaningStatus(data)} />
+                  <PermitZoneCard badge={getPermitBadge(data.regulations)} holiday={holiday} />
+                  <StreetCleaningCard status={cleaningStatus(data, now)} />
                 </View>
               </>
             )}
@@ -369,6 +400,15 @@ const styles = StyleSheet.create({
   results: { gap: 14 },
   resultsStale: { opacity: 0.45 },
   moot: { opacity: 0.4 },
+  holidayBanner: {
+    borderRadius: 14,
+    backgroundColor: '#EAF6EF',
+    borderWidth: 1,
+    borderColor: SpotOnColors.green,
+    padding: 12,
+    gap: 4,
+  },
+  holidayTitle: { color: SpotOnColors.green, fontSize: 16, fontWeight: '800' },
   updatingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   mapContainer: {
     height: 160,

@@ -1,6 +1,10 @@
 """Curb zones: picking the user's block face, classifying zones, the generic
 "no parking" policy."""
+import json
 import math
+from pathlib import Path
+
+import pytest
 
 from server.curbs import CurbIndex, curb_at, zone_kind, zone_rules
 
@@ -123,6 +127,24 @@ class TestZoneKind:
         assert (rule["activity"], rule["start"], rule["end"], rule["max_stay_h"]) == ("parking", "08:00", "18:00", 0.5)
         assert zone_kind([rule]) == "loading"
         assert zone_kind(zone_rules({"policies": ["no_stopping"]}, policies)) == "no_parking"
+
+    def test_spreadsheet_style_times(self):
+        from server.curbs import _hhmm
+
+        assert _hhmm("12/30/1899 4:00:00 PM", "00:00") == "16:00"
+        assert _hhmm("12/30/1899 9:30:00 AM", "00:00") == "09:30"
+        assert _hhmm("12/30/1899 12:20:00 PM", "00:00") == "12:20"
+        assert _hhmm("8:00:00", "00:00") == "08:00"
+        assert _hhmm("garbage", "23:59") == "23:59"
+
+    def test_every_rule_in_the_city_parses(self):
+        # Guards the whole /nearby lookup: one unreadable value used to raise.
+        path = Path(__file__).resolve().parent.parent / "data" / "curbs.json"
+        if not path.exists():
+            pytest.skip("run scripts/fetch_curbs.py")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for zone_ in data["zones"]:
+            zone_kind(zone_rules(zone_, data["policies"]), bool(zone_.get("unserved_policies")))
 
     def test_reserved_spaces(self):
         policies = {"gov": policy("parking", user_classes=["government"])}

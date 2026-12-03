@@ -146,3 +146,36 @@ describe('formatting', () => {
     expect(formatShortDate(at(15))).toBe('Tue, Dec 15');
   });
 });
+
+describe('holidays', () => {
+  // Christmas 2026 is a Friday; Veterans Day 2026 a Wednesday.
+  const friday = row({ weekday: 'Fri', fullname: 'Friday' });
+
+  it("skips cleaning on Christmas and New Year's Day", () => {
+    const next = nextSweeping([friday], at(24, 12));
+    expect(next?.date.getDate()).toBe(8); // Fri Dec 25 and Fri Jan 1 both skipped
+    expect(next?.date.getMonth()).toBe(0);
+  });
+
+  it('reports the first skipped day', () => {
+    const next = nextSweeping([friday], at(24, 12));
+    expect(next?.skipped?.name).toBe('Christmas Day');
+    expect(next?.skipped?.date.getDate()).toBe(25);
+  });
+
+  it('skips daytime cleaning on other holidays, but not nightly routes', () => {
+    const wednesday = row({ weekday: 'Wed', fullname: 'Wednesday' });
+    const veterans = new Date(2026, 10, 10, 12);
+    expect(nextSweeping([wednesday], veterans)?.date.getDate()).toBe(18);
+    const nightly = row({ weekday: 'Wed', fullname: 'Wednesday', fromhour: '2', tohour: '6' });
+    expect(nextSweeping([nightly], veterans)?.date.getDate()).toBe(11);
+  });
+
+  it("uses a side's own Holiday rows on holidays", () => {
+    const wednesday = row({ weekday: 'Wed', fullname: 'Wednesday' });
+    const holidayRow = row({ weekday: 'Holiday', fullname: 'Holiday', fromhour: '4', tohour: '6' });
+    const next = nextSweeping([wednesday, holidayRow], new Date(2026, 10, 10, 12));
+    expect(next?.date.getDate()).toBe(11);
+    expect(next?.row.fromhour).toBe('4');
+  });
+});

@@ -92,6 +92,17 @@ describe('locateOnCurb', () => {
   });
 });
 
+describe('overlapping zones', () => {
+  it('uses the zone under the car, not a whole-block summary over it (Valencia St)', () => {
+    const loading = zone(78.5, 102.4, 'loading', [rule({ activity: 'loading', users: ['commercial'], paid: true, days: WEEKDAYS, start: '08:00', end: '12:00' })]);
+    const zones = [zone(0, 158.6, 'parking'), zone(70.4, 78.5, 'no_parking'), loading];
+    const located = locateOnCurb({ ...curb(90.5, zones), length_m: 158.6 });
+    expect(located.zone).toBe(loading);
+    expect(located.nearby).toBeNull();
+    expect(curbView({ ...curb(90.5, zones), length_m: 158.6 }, wed(10))?.headline).toBe('🟡 Commercial loading only until 12 PM');
+  });
+});
+
 describe('curbView', () => {
   it('says the shuttle zone is off limits during its hours', () => {
     const view = curbView(curb(55, francisco), wed(10));
@@ -193,5 +204,39 @@ describe('stripLayout', () => {
 
   it('puts south on the left of a north-south street (Van Ness)', () => {
     expect([stripLayout(face('S', 'N')).left.dir, stripLayout(face('N', 'S')).left.dir]).toEqual(['S', 'S']);
+  });
+});
+
+describe('holidays', () => {
+  // Thanksgiving 2026 is Thursday Nov 26 (a "full" holiday); Veterans Day Wed Nov 11.
+  it('does not enforce the shuttle zone on a holiday', () => {
+    const view = curbView(curb(55, francisco), new Date(2026, 10, 11, 10));
+    expect(view?.headline).toBe('✅ OK to park until 7 AM tomorrow');
+    expect(view?.details).toEqual(["🚐 Shuttle zone isn't enforced today (Veterans Day)."]);
+    expect(view?.blocking).toBe(false);
+  });
+
+  it('looks past holidays for the next restriction', () => {
+    // Wed Nov 25, evening: Thu is Thanksgiving, Fri the day after, both off.
+    expect(curbView(curb(55, francisco), new Date(2026, 10, 25, 17))?.headline).toBe('✅ OK to park until 8 AM Mon');
+  });
+
+  it('still enforces red, bus and disabled zones', () => {
+    const christmas = new Date(2026, 11, 25, 10);
+    expect(curbView(curb(25, [zone(0, 50, 'bus')]), christmas)?.blocking).toBe(true);
+    const disabled = [zone(0, 20, 'disabled', [rule({ users: ['accessible permit'] })])];
+    expect(curbView(curb(10, disabled), christmas)?.headline).toBe('♿ Disabled placard only');
+  });
+
+  it('metered yellow zones follow the meters: off only on the big three', () => {
+    const yellow = [zone(0, 50, 'loading', [rule({ activity: 'loading', users: ['commercial'], paid: true, days: WEEKDAYS, start: '08:00', end: '12:00' })])];
+    expect(curbView(curb(25, yellow), new Date(2026, 11, 25, 10))?.blocking).toBe(false); // Christmas
+    expect(curbView(curb(25, yellow), new Date(2026, 10, 11, 10))?.blocking).toBe(true); // Veterans Day
+  });
+
+  it('white zones are off only on the big three holidays', () => {
+    const white = [zone(0, 50, 'passenger', [rule({ activity: 'loading', users: ['passenger'], days: WEEKDAYS, start: '07:00', end: '19:00' })])];
+    expect(curbView(curb(25, white), new Date(2026, 11, 25, 10))?.blocking).toBe(false); // Christmas
+    expect(curbView(curb(25, white), new Date(2026, 10, 11, 10))?.blocking).toBe(true); // Veterans Day
   });
 });

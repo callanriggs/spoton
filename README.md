@@ -4,6 +4,8 @@
 
 It reads your phone's GPS and works out which block and which side of the street you're on. It then shows the rules for that exact curb: whether it's a driveway, bus stop or loading zone, the permit zone and time limit, when the street is next cleaned, and whether the hill is steep enough that you must curb your wheels.
 
+<p align="center"><img src="app/assets/images/icon.png" width="120" alt="SpotOn icon: a map pin landing on the green stretch of a coloured curb"></p>
+
 <!-- Screenshots: add phone captures of the Here screen to docs/ and link them here. -->
 
 ---
@@ -15,7 +17,7 @@ It reads your phone's GPS and works out which block and which side of the street
 | **This curb** | Shown when you're in a zone: 🚫 "Bus zone — no parking", 🚐 "Shuttle zone — no parking until 4:30 PM", ♿ "Disabled placard only", ✅ "OK to park until 7 AM tomorrow". When the curb rules parking out, the cards below are dimmed. | SFMTA Digital Curb |
 | **Your side of the block** | A strip of the whole block face, curb by curb in colour (driveways, red, bus, loading, disabled, ordinary parking), with a dot where you are | SFMTA Digital Curb |
 | **Parking permit zone** | The Residential Permit Parking letter, styled and coloured like the real SF signs, plus any time limit ("2 hr limit, Mon–Fri 8 AM–6 PM, unless you have an Area A or M permit") | SFMTA parking regulations |
-| **Street cleaning** | A decisive, colour-coded call: 🚨 today/now (red), ⚠️ tomorrow (orange), ⏳ in 2–3 days (yellow), ✅ later or not swept (green) | DPW street sweeping schedule |
+| **Street cleaning** | A decisive, colour-coded call: 🚨 today/now (red), ⚠️ tomorrow (orange), ⏳ in 2–3 days (yellow), ✅ later or not swept (green). Skips holidays and says so ("No cleaning Thu, Nov 26 (Thanksgiving)") | DPW street sweeping schedule |
 | **Street grade** | ⛰️ "Curb your wheels **8.2%**, downhill toward Van Ness Ave", or ✅ "Flat — no need to curb" | Computed: USGS lidar elevation sampled along every SF street block |
 
 The screen also has:
@@ -37,6 +39,7 @@ The data is public, but turning a raw GPS point into the right answer for this c
 - **Picking the wrong street.** If the user picks a street that isn't actually nearby, the app says "Too far from Chestnut St to tell" rather than showing another street's rules under that name.
 - **Curb zones smaller than GPS error.** Driveways are 3–5 m and phone GPS is good to 5–10 m. SpotOn gives a zone verdict only when the fix is clearly inside one. Within 5 m of a different zone's edge it says "Shuttle zone ~3 m away, check the curb" instead, and the strip shows what's on either side.
 - **Curb data with no sides, and a misleading catch-all rule.** Digital Curb zones carry no side of street, so the block face is chosen by geometry: of the street's faces beside you, the one farthest toward your side. That also takes the outer curb, not the median, on Van Ness. The data also attaches a generic "no parking, 24/7" policy to nearly every zone, ordinary 2-hour spaces included. It's only honoured where a zone has no parking rule of its own.
+- **Holidays.** SFMTA relaxes some rules on its 12 parking holidays, in two tiers: on New Year's, Thanksgiving and Christmas almost everything is off, while on the rest daytime cleaning, time limits and unmetered loading zones are off but meters and nightly sweeping run. The calendar is computed from the rules (third Monday in January, weekend dates moved to Friday or Monday), so it doesn't run out, and it's tested against every date SFMTA publishes. The screen shows a holiday banner, and each card applies only the relaxations that fit it. Red, blue and no-parking zones are never relaxed.
 - **Street grade without a grade dataset.** No city dataset publishes street grades. A script samples USGS 3DEP 1 m lidar every ~10 m along all ~15,000 street blocks. The app measures the slope over the 20 m of street around the user, not the block average, because terraced blocks like Filbert average about 21% but have a 32% stretch. Ends are kept clear of the intersections, which are graded flat.
 
   Checked against SF Public Works' published steepest streets:
@@ -84,7 +87,8 @@ server/                 FastAPI backend
   grade.py                grade at a point from a block's elevation profile
   curbs.py                Digital Curb: the user's block face and what each zone is
   streets.py              street-name normalisation ("3rd Avenue" ↔ "03RD AVE")
-scripts/                Data fetchers (DataSF Socrata, USGS 3DEP)
+scripts/                Data fetchers (DataSF Socrata, USGS 3DEP, SFMTA Digital Curb)
+app/scripts/make-icons.js  Draws the app icon, splash and favicon in code
 tests/                  pytest: unit tests plus real-data tests at known SF locations
 ```
 
@@ -138,6 +142,9 @@ Optional settings go in `app/.env.local`:
 |---|---|
 | `EXPO_PUBLIC_API_URL` | Point the app at a specific backend, e.g. when using `--tunnel` |
 | `EXPO_PUBLIC_TEST_LOCATION` | Development only: fake your GPS, e.g. `37.75486,-122.42829` (22nd St, ~31% grade). A banner shows while it's active. |
+| `EXPO_PUBLIC_TEST_DATE` | Development only: fake the clock, e.g. `2026-12-25T10:00` (Christmas Day). A banner shows while it's active. |
+
+A ready-made demo, with verified spots and dates, is in [docs/DEMO.md](docs/DEMO.md).
 
 ## Tests
 
@@ -157,10 +164,7 @@ They're skipped automatically when the data files haven't been fetched.
 
 ## Roadmap
 
-- Curb zones drawn on the map thumbnail too.
-- Street-cleaning holidays.
-- No-parking and oversized-vehicle restrictions.
-- A proper app icon and splash screen.
+- Oversized-vehicle restrictions.
 
 ## Disclaimer
 

@@ -1,4 +1,5 @@
 import type { NearbyResponse, SweepingRow } from '@/lib/api';
+import { sfHoliday } from '@/lib/holidays';
 
 /** What the Street Cleaning card should say. `scheduled`, `not-listed-this-side` and
  * `block-not-on-schedule` are answers from the data (the latter two: no cleaning);
@@ -14,6 +15,8 @@ export type CleaningStatus =
       /** Cleaning is happening right now. */
       inProgress: boolean;
       schedule: string[];
+      /** A regular cleaning day before `date` that's skipped for a holiday. */
+      skipped?: SkippedHoliday;
     }
   /** We have rows for this side, but no upcoming date could be worked out from them
    * (e.g. holiday-only rows). */
@@ -74,20 +77,35 @@ function weekFlagForOccurrence(row: SweepingRow, occurrence: number): boolean {
   return flags[occurrence - 1] === '1';
 }
 
+export interface SkippedHoliday {
+  date: Date;
+  name: string;
+}
+
+/** Street cleaning that starts before 6 AM is SFMTA's "nightly" sweeping, which keeps
+ * running on most holidays; daytime sweeping (6 AM-2 PM) stops on all of them. */
+const NIGHTLY_BEFORE_HOUR = 6;
+
 export interface NextSweeping {
   daysUntil: number; // 0 = today
   date: Date;
   row: SweepingRow;
   inProgress: boolean;
+  skipped?: SkippedHoliday;
 }
 
 /** Finds the soonest upcoming sweeping window for a block side, respecting each row's
  * weekday and "which occurrence(s) of the month" flags (some blocks are only swept on,
- * say, the 1st and 3rd Tuesday). Holiday rows are excluded from this date math -- doing
- * it properly needs an actual SF holiday calendar. */
+ * say, the 1st and 3rd Tuesday), and SF's parking holidays (lib/holidays.ts):
+ *  - New Year's Day, Thanksgiving, Christmas: no cleaning at all;
+ *  - other holidays: no daytime cleaning; nightly routes run, on the side's "Holiday"
+ *    rows if it has any (Mission, Market, Van Ness, ...), else its usual pre-6 AM rows.
+ * A regular cleaning day lost to a holiday is reported as `skipped`. */
 export function nextSweeping(rows: SweepingRow[], now: Date = new Date()): NextSweeping | null {
   const relevant = rows.filter((r) => r.weekday in WEEKDAY_TO_DOW);
-  if (relevant.length === 0) return null;
+  const holidayRows = rows.filter((r) => r.weekday === 'Holiday');
+  if (relevant.length === 0 && holidayRows.length === 0) return null;
+  let skipped: SkippedHoliday | undefined;
 
   const nowHours = now.getHours() + now.getMinutes() / 60;
   for (let offset = 0; offset <= 35; offset++) {
@@ -97,13 +115,26 @@ export function nextSweeping(rows: SweepingRow[], now: Date = new Date()): NextS
     const occurrence = Math.ceil(candidate.getDate() / 7); // 1-5
 
     let matches = relevant.filter((r) => WEEKDAY_TO_DOW[r.weekday] === dow && weekFlagForOccurrence(r, occurrence));
+    const holiday = sfHoliday(candidate);
+    if (holiday) {
+      const usual = matches;
+      matches =
+        holiday.tier === 'full'
+          ? []
+          : holidayRows.length > 0
+            ? holidayRows
+            : usual.filter((r) => Number(r.fromhour) < NIGHTLY_BEFORE_HOUR);
+      if (usual.length > 0 && matches.length === 0 && !skipped) {
+        skipped = { date: candidate, name: holiday.name };
+      }
+    }
     // Today only counts for windows that haven't closed yet.
     if (offset === 0) matches = matches.filter((r) => nowHours < Number(r.tohour));
     if (matches.length === 0) continue;
 
     const row = [...matches].sort((a, b) => Number(a.fromhour) - Number(b.fromhour))[0];
     const inProgress = offset === 0 && nowHours >= Number(row.fromhour);
-    return { daysUntil: offset, date: candidate, row, inProgress };
+    return { daysUntil: offset, date: candidate, row, inProgress, ...(skipped && { skipped }) };
   }
   return null;
 }
@@ -128,6 +159,7 @@ export function cleaningStatus(data: NearbyResponse, now: Date = new Date()): Cl
     window: formatWindow(next.row),
     inProgress: next.inProgress,
     schedule,
+    ...(next.skipped && { skipped: next.skipped }),
   };
 }
 

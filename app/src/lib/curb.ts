@@ -1,4 +1,5 @@
 import type { Curb, CurbKind, CurbRule, CurbZone } from '@/lib/api';
+import { sfHoliday } from '@/lib/holidays';
 
 /** Zones are often shorter than GPS error (driveways are 3-5m, phone GPS is good to
  * 5-10m outdoors). Within this far of a zone's edge, the app won't claim to know
@@ -67,6 +68,22 @@ function onDay(rule: CurbRule, dayIndex: number): boolean {
   return rule.days.length === 0 || rule.days.includes(DAYS[dayIndex]);
 }
 
+/** SFMTA doesn't enforce some curb rules on holidays (lib/holidays.ts): commuter
+ * shuttle tow-away zones and unmetered yellow (loading) zones on all of them, white
+ * (passenger) zones on the three big ones. Red, blue and no-parking zones always. */
+export function offForHoliday(rule: CurbRule, at: Date): boolean {
+  const holiday = sfHoliday(at);
+  if (!holiday) return false;
+  const users = rule.users;
+  if (users.includes('commuter shuttle')) return true;
+  // Yellow zones: unmetered ones are off on every holiday; metered ones follow the
+  // meters, which are off only on the big three.
+  if (rule.activity === 'loading' && users.some((u) => u === 'commercial' || u === 'six wheeled truck')) {
+    return !rule.paid || holiday.tier === 'full';
+  }
+  return holiday.tier === 'full' && users.includes('passenger');
+}
+
 /** A dated rule (a temporary closure) only counts within its dates. */
 function inDates(rule: CurbRule, at: Date): boolean {
   const t = at.getTime();
@@ -89,7 +106,7 @@ function atMinutes(day: Date, mins: number): Date {
 /** When the rule's current stretch ends, if it's in force at `now`; else null. Spans
  * past midnight ("22:00"-"06:00") belong to the day they start. */
 export function activeUntil(rule: CurbRule, now: Date): Date | null {
-  if (!inDates(rule, now)) return null;
+  if (!inDates(rule, now) || offForHoliday(rule, now)) return null;
   const start = minutes(rule.start);
   const end = endMinutes(rule);
   const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -111,7 +128,7 @@ export function nextStart(rules: CurbRule[], now: Date): Date | null {
     for (const rule of rules) {
       if (!onDay(rule, day.getDay())) continue;
       const at = atMinutes(day, minutes(rule.start));
-      if (at > now && inDates(rule, at) && (!best || at < best)) best = at;
+      if (at > now && inDates(rule, at) && !offForHoliday(rule, at) && (!best || at < best)) best = at;
     }
     if (best) return best;
   }
@@ -145,11 +162,15 @@ function formatStay(hours: number): string {
 /** The zone the user is in, and the nearest zone of a different kind within the GPS
  * margin (which makes "you're in X" unreliable). */
 export function locateOnCurb(curb: Curb): { zone: CurbZone | null; nearby: CurbZone | null; nearbyM: number } {
-  const zone = curb.zones.find((z) => curb.at_m >= z.start_m && curb.at_m <= z.end_m) ?? null;
+  // Some blocks carry a whole-block summary zone (no rules) on top of the real ones,
+  // as on Valencia St: the shortest zone under the car is the one that applies.
+  const under = curb.zones.filter((z) => curb.at_m >= z.start_m && curb.at_m <= z.end_m);
+  const zone = under.reduce<CurbZone | null>((best, z) => (!best || z.end_m - z.start_m < best.end_m - best.start_m ? z : best), null);
+  const encloses = (z: CurbZone) => zone !== null && z.start_m <= zone.start_m && z.end_m >= zone.end_m;
   let nearby: CurbZone | null = null;
   let nearbyM = Infinity;
   for (const z of curb.zones) {
-    if (z === zone || (zone && z.kind === zone.kind)) continue;
+    if (z === zone || (zone && z.kind === zone.kind) || encloses(z)) continue;
     const d = curb.at_m < z.start_m ? z.start_m - curb.at_m : curb.at_m > z.end_m ? curb.at_m - z.end_m : 0;
     if (d < nearbyM) {
       nearby = z;
@@ -260,10 +281,12 @@ export function curbView(curb: Curb | null | undefined, now: Date): CurbView | n
   if (reserved || restricting.length > 0) {
     const next = nextStart(restricting, now);
     const kind = reserved ? `${reserved.icon} ${CURB_KIND_LABELS[zone.kind]}` : 'Restricted hours';
+    const holiday = sfHoliday(now);
+    const offToday = holiday && restricting.some((r) => offForHoliday(r, now));
     return {
       tone: 'green',
       headline: next ? `✅ OK to park until ${formatWhen(next, now)}` : '✅ OK to park now',
-      details: [`${kind} at other times.`],
+      details: [offToday ? `${kind} isn't enforced today (${holiday.name}).` : `${kind} at other times.`],
       blocking: false,
     };
   }
