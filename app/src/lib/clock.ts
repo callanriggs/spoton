@@ -16,3 +16,7 @@ export const TEST_DATE = testDate();
 export function appNow(): Date {
   return TEST_DATE ? new Date(TEST_DATE) : new Date();
 }
+
+/** Development only: EXPO_PUBLIC_HIDE_TEST_BANNERS=1 hides the orange test-location
+ * and test-date banners, for clean screenshots. */
+export const HIDE_TEST_BANNERS = __DEV__ && process.env.EXPO_PUBLIC_HIDE_TEST_BANNERS === '1';

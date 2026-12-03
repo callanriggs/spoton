@@ -202,6 +202,16 @@ describe('stripLayout', () => {
     ]);
   });
 
+  it('draws a whole-block summary zone underneath the real zones (Valencia St)', () => {
+    const valencia: Curb = {
+      ...curb(90.5, [zone(0, 158.6, 'parking'), zone(78.5, 102.4, 'loading'), zone(104.4, 108.3, 'driveway')]),
+      length_m: 158.6,
+      from_dir: 'N',
+      to_dir: 'S',
+    };
+    expect(stripLayout(valencia).zones.map((z) => z.kind)).toEqual(['parking', 'loading', 'driveway']);
+  });
+
   it('puts south on the left of a north-south street (Van Ness)', () => {
     expect([stripLayout(face('S', 'N')).left.dir, stripLayout(face('N', 'S')).left.dir]).toEqual(['S', 'S']);
   });

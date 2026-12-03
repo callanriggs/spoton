@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,7 +12,7 @@ import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
 import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
 import type { NearbyResponse } from '@/lib/api';
 import { curbView } from '@/lib/curb';
-import { appNow, TEST_DATE } from '@/lib/clock';
+import { appNow, HIDE_TEST_BANNERS, TEST_DATE } from '@/lib/clock';
 import { type Holiday, sfHoliday } from '@/lib/holidays';
 import { type CleaningStatus, cleaningStatus, formatShortDate } from '@/lib/street-cleaning';
 import { type GradeView, gradeView } from '@/lib/street-grade';
@@ -273,6 +273,10 @@ export default function HereScreen() {
   const curb = data && data.street_found !== false ? curbView(data.curb, now) : null;
 
   const busy = state === 'requesting-permission' || state === 'locating' || state === 'loading';
+  // Pull down to refresh. The pull spinner shows only for a refresh the user pulled
+  // for; other updates (switching side or street) keep the inline "Updating" row.
+  const [pulled, setPulled] = useState(false);
+  if (pulled && !busy) setPulled(false);
   const showContent = state !== 'error' && data !== null && coords !== null;
   const statusMessage =
     state === 'requesting-permission'
@@ -300,18 +304,29 @@ export default function HereScreen() {
       )}
 
       {showContent && (
-        <ScrollView contentContainerStyle={styles.content}>
-          {busy && (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={pulled && busy}
+              onRefresh={() => {
+                setPulled(true);
+                refresh();
+              }}
+              tintColor={SpotOnColors.navy}
+            />
+          }>
+          {busy && !pulled && (
             <View style={styles.updatingRow}>
               <ActivityIndicator size="small" color={SpotOnColors.navy} />
               <Text style={styles.statusText}>{statusMessage}</Text>
             </View>
           )}
-          {TEST_DATE && (
+          {TEST_DATE && !HIDE_TEST_BANNERS && (
             <Text style={styles.testBanner}>{`TEST DATE (EXPO_PUBLIC_TEST_DATE) — ${TEST_DATE.toLocaleString()}`}</Text>
           )}
           {holiday && <HolidayBanner holiday={holiday} />}
-          {usingTestLocation && (
+          {usingTestLocation && !HIDE_TEST_BANNERS && (
             <Text style={styles.testBanner}>{'TEST LOCATION (EXPO_PUBLIC_TEST_LOCATION) — not your real GPS'}</Text>
           )}
           <View style={[styles.results, busy && styles.resultsStale]} pointerEvents={busy ? 'none' : 'auto'}>
@@ -358,10 +373,6 @@ export default function HereScreen() {
             {data.street_found !== false && <StreetGradeCard view={gradeView(data)} />}
           </View>
 
-          <Pressable style={styles.refreshButton} onPress={refresh}>
-            <Text style={styles.refreshButtonText}>Refresh</Text>
-          </Pressable>
-
           <Text style={styles.disclaimer}>
             {
               'Based on SF open data. Always check posted street signage — this can be out of date or incomplete.'
@@ -396,8 +407,8 @@ const styles = StyleSheet.create({
   errorText: { color: SpotOnColors.red, fontSize: 15, textAlign: 'center' },
   retryButton: { backgroundColor: SpotOnColors.navy, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
   retryButtonText: { color: 'white', fontWeight: '600' },
-  content: { padding: 20, gap: 14 },
-  results: { gap: 14 },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16, gap: 12 },
+  results: { gap: 12 },
   resultsStale: { opacity: 0.45 },
   moot: { opacity: 0.4 },
   holidayBanner: {
@@ -411,7 +422,7 @@ const styles = StyleSheet.create({
   holidayTitle: { color: SpotOnColors.green, fontSize: 16, fontWeight: '800' },
   updatingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   mapContainer: {
-    height: 160,
+    height: 136,
     borderRadius: 14,
     overflow: 'hidden',
     borderWidth: 1,
@@ -441,8 +452,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: SpotOnColors.border,
     backgroundColor: SpotOnColors.surface,
-    padding: 16,
-    gap: 10,
+    padding: 14,
+    gap: 8,
   },
   gradeRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   gradeHeadline: { flexShrink: 1 },
@@ -490,16 +501,5 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   timeLimitBadgeText: { color: SpotOnColors.navy, fontSize: 16, fontWeight: '800' },
-  refreshButton: {
-    alignSelf: 'center',
-    backgroundColor: SpotOnColors.surface,
-    borderWidth: 1,
-    borderColor: SpotOnColors.border,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 10,
-    marginTop: 4,
-  },
-  refreshButtonText: { color: SpotOnColors.navy, fontWeight: '600' },
-  disclaimer: { color: SpotOnColors.gray, fontSize: 11, textAlign: 'center', marginTop: 8 },
+  disclaimer: { color: SpotOnColors.gray, fontSize: 11, textAlign: 'center', marginTop: 2 },
 });

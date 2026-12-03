@@ -309,6 +309,13 @@ export interface StripLayout {
  * whichever way that is, so the strip is flipped when it runs east-to-west or
  * north-to-south. */
 export function stripLayout(curb: Curb): StripLayout {
+  const layout = orientStrip(curb);
+  // Drawn in order, so longest first: a whole-block summary zone (Valencia St) then
+  // sits underneath the real zones instead of painting over them.
+  return { ...layout, zones: [...layout.zones].sort((a, b) => b.end_m - b.start_m - (a.end_m - a.start_m)) };
+}
+
+function orientStrip(curb: Curb): StripLayout {
   const from = { street: curb.from_st, dir: curb.from_dir ?? null };
   const to = { street: curb.to_st, dir: curb.to_dir ?? null };
   if (curb.to_dir !== 'W' && curb.to_dir !== 'S') {

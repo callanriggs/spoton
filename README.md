@@ -6,7 +6,52 @@ It reads your phone's GPS and works out which block and which side of the street
 
 <p align="center"><img src="app/assets/images/icon.png" width="120" alt="SpotOn icon: a map pin landing on the green stretch of a coloured curb"></p>
 
-<!-- Screenshots: add phone captures of the Here screen to docs/ and link them here. -->
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/francisco-st-shuttle-zone.jpg" width="240" alt="Francisco St: the curb strip shows a purple shuttle zone and the verdict reads Shuttle zone, no parking until 4:30 PM"><br>
+      <sub><b>Curb rules, right now.</b> A school's commuter-shuttle zone on Francisco St: no parking until 4:30 PM. The cards it makes moot fade out.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/valencia-st-christmas.jpg" width="240" alt="Valencia St on Christmas Day: a holiday banner, and the loading zone reads OK to park because it is not enforced today"><br>
+      <sub><b>Holidays.</b> On Christmas Day Valencia St's metered loading zone is off, so it's OK to park until the next rule starts.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/22nd-st-steep-grade.jpg" width="240" alt="22nd St: a 32% street grade with the advice to curb your wheels"><br>
+      <sub><b>Street grade.</b> 22nd St, one of SF's steepest blocks, at 32%: which way is downhill, and how to turn your wheels.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/van-ness-bus-zone.jpg" width="240" alt="Van Ness Ave west side: Bus zone, no parking, with the permit and cleaning cards faded"><br>
+      <sub><b>Bus zones and driveways.</b> Van Ness Ave's west side is almost all bus stops, driveways and red curb.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/van-ness-cleaning-now.jpg" width="240" alt="Van Ness Ave east side: Street cleaning now, 8 AM to 10 AM, in red"><br>
+      <sub><b>Street cleaning.</b> A decisive call, colour-coded by urgency: here, sweeping is happening now.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/francisco-st-near-driveway.jpg" width="240" alt="Francisco St south side: a warning that a driveway is about 2 m away"><br>
+      <sub><b>Honest about GPS.</b> Within GPS error of a zone edge, it warns rather than guessing.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/van-ness-east-side.jpg" width="240" alt="Van Ness Ave east side: area A and M permit circles, next cleaning in 5 days, flat grade"><br>
+      <sub><b>Permit zones.</b> SFMTA's own area colours, including blocks where two permits are accepted.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/church-st.jpg" width="240" alt="Church St: the curb strip runs south to north between 22nd St and Hill St"><br>
+      <sub><b>Oriented like the street.</b> The curb strip is laid out by compass direction, with the cross streets at each end.</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/screenshots/street-picker.jpg" width="240" alt="The street picker sheet listing 22nd St, Church St and Vicksburg St"><br>
+      <sub><b>Near a corner?</b> One tap to pick the street you're actually parked on.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -143,6 +188,7 @@ Optional settings go in `app/.env.local`:
 | `EXPO_PUBLIC_API_URL` | Point the app at a specific backend, e.g. when using `--tunnel` |
 | `EXPO_PUBLIC_TEST_LOCATION` | Development only: fake your GPS, e.g. `37.75486,-122.42829` (22nd St, ~31% grade). A banner shows while it's active. |
 | `EXPO_PUBLIC_TEST_DATE` | Development only: fake the clock, e.g. `2026-12-25T10:00` (Christmas Day). A banner shows while it's active. |
+| `EXPO_PUBLIC_HIDE_TEST_BANNERS` | Development only: `1` hides the two test banners above, for clean screenshots. |
 
 A ready-made demo, with verified spots and dates, is in [docs/DEMO.md](docs/DEMO.md).
 
@@ -169,3 +215,7 @@ They're skipped automatically when the data files haven't been fetched.
 ## Disclaimer
 
 SpotOn is a personal portfolio project, not affiliated with the City of San Francisco or SFMTA. Open data can be out of date or incomplete. Always check the posted signs.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The city data it reads (DataSF, SFMTA, USGS) is not part of this repo and keeps its own terms.
