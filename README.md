@@ -4,8 +4,6 @@
 
 It reads your phone's GPS and works out which block and which side of the street you're on. It then shows the rules for that exact curb: whether it's a driveway, bus stop or loading zone, the permit zone and time limit, when the street is next cleaned, and whether the hill is steep enough that you must curb your wheels.
 
-<p align="center"><img src="app/assets/images/icon.png" width="120" alt="SpotOn icon: a map pin landing on the green stretch of a coloured curb"></p>
-
 ## Screenshots
 
 <table>
