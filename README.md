@@ -12,7 +12,7 @@ It reads your phone's GPS and works out which block and which side of the street
   <tr>
     <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/francisco-st-shuttle-zone.jpg" width="240" alt="Francisco St: the curb strip shows a purple shuttle zone and the verdict reads Shuttle zone, no parking until 4:30 PM"><br>
-      <sub><b>Curb rules, right now.</b> A school's commuter-shuttle zone on Francisco St: no parking until 4:30 PM. The cards it makes moot fade out.</sub>
+      <sub><b>Curb rules, right now.</b> A school's commuter-shuttle zone on Francisco St: no parking until 4:30 PM.</sub>
     </td>
     <td align="center" valign="top" width="33%">
       <img src="docs/screenshots/valencia-st-christmas.jpg" width="240" alt="Valencia St on Christmas Day: a holiday banner, and the loading zone reads OK to park because it is not enforced today"><br>
