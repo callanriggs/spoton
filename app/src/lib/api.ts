@@ -144,6 +144,81 @@ export function fetchMeters(backendUrl: string, bounds: Bounds): Promise<MeterRo
 
 export type BlockSide = 'L' | 'R';
 
+export interface StreetGrade {
+  /** Grade over the ~20m of street around the user, e.g. 7.3. */
+  percent: number;
+  /** The cross street at the lower end of the block ("Van Ness Ave"), if any. */
+  downhill_toward: string | null;
+}
+
+/** What a stretch of curb is (server/curbs.py `zone_kind`). */
+export type CurbKind =
+  | 'parking'
+  | 'driveway'
+  | 'crosswalk'
+  | 'no_parking'
+  | 'bus'
+  | 'disabled'
+  | 'loading'
+  | 'passenger'
+  | 'shuttle'
+  | 'taxi'
+  | 'carshare'
+  | 'bikeshare'
+  | 'motorcycle'
+  /** Held for particular vehicles: government, valet, fire department, ... */
+  | 'reserved'
+  /** The city lists rules for it that its API doesn't serve: shown, but no verdict. */
+  | 'unknown';
+
+/** One rule of a curb zone, with one time span (SFMTA Digital Curb / CDS). */
+export interface CurbRule {
+  /** 'parking', 'no parking' or 'loading'. */
+  activity: string;
+  /** e.g. ['driveway'], ['street cleaning']. */
+  purposes: string[];
+  /** Who it's for, e.g. ['commuter shuttle'], ['residential permit a']; empty = anyone. */
+  users: string[];
+  except: string[];
+  max_stay_h: number | null;
+  paid: boolean;
+  /** 'mon'...'sun'; empty = every day. */
+  days: string[];
+  /** "HH:MM", local time. */
+  start: string;
+  end: string;
+  /** Lower wins when rules overlap. */
+  priority: number | null;
+  /** A dated rule (temporary street closure) applies only within these dates (epoch ms). */
+  from_ms?: number | null;
+  to_ms?: number | null;
+}
+
+export interface CurbZone {
+  /** Meters along the block face from `from_st`. */
+  start_m: number;
+  end_m: number;
+  kind: CurbKind;
+  spaces: number | null;
+  rules: CurbRule[];
+}
+
+/** The user's side of the block, curb by curb, from `from_st` to `to_st`. */
+export interface Curb {
+  street: string;
+  from_st: string | null;
+  to_st: string | null;
+  /** Which way each end lies: "N", "E", "S" or "W". */
+  from_dir?: string | null;
+  to_dir?: string | null;
+  length_m: number;
+  /** Where the user is along it (meters from `from_st`). */
+  at_m: number;
+  /** How far the GPS fix is from this curb. */
+  distance_m: number;
+  zones: CurbZone[];
+}
+
 /** What the app sends to pick a side: a compass label from `other_side.blockside`
  * ("West"), or failing that 'L'/'R'. The compass label matters on divided streets like
  * Van Ness, where the other side of one roadway's line is the median and the server
@@ -177,6 +252,10 @@ export interface NearbyResponse {
   /** False when the street asked for (picked, or from the geocoder) has no block near
    * this spot: the rules nearby are some other street's, so none are returned. */
   street_found?: boolean;
+  /** Street grade where the user is (from lidar elevation), or null when unknown. */
+  grade?: StreetGrade | null;
+  /** Curb zones along the user's side of the block (SFMTA Digital Curb), or null. */
+  curb?: Curb | null;
   /** Regulations along the user's side of the block, nearest first. */
   regulations: RegulationRow[];
   meters: MeterRow[];

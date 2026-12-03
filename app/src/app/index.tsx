@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CurbCard, CurbStrip } from '@/components/curb';
 import { StreetPicker } from '@/components/street-picker';
 import { SpotOnColors } from '@/constants/colors';
 import { PERMIT_AREA_TEXT_COLOR, permitAreaColor } from '@/constants/permit-area-colors';
@@ -10,7 +11,9 @@ import { useHere } from '@/hooks/use-here';
 import { lineStringToCoords, multiLineStringToCoordsList } from '@/lib/geo';
 import { getPermitBadge, type PermitBadge } from '@/lib/permit-badge';
 import type { NearbyResponse } from '@/lib/api';
+import { curbView } from '@/lib/curb';
 import { type CleaningStatus, cleaningStatus, formatShortDate } from '@/lib/street-cleaning';
+import { type GradeView, gradeView } from '@/lib/street-grade';
 
 const THUMBNAIL_DELTA = 0.0035;
 
@@ -60,6 +63,11 @@ function MapThumbnail({
         ))}
         <Marker coordinate={coords} pinColor={SpotOnColors.navy} />
       </MapView>
+      {/* The map can't rotate, so north is always up. */}
+      <View style={styles.compass} pointerEvents="none">
+        <Text style={styles.compassArrow}>▲</Text>
+        <Text style={styles.compassN}>N</Text>
+      </View>
     </View>
   );
 }
@@ -178,11 +186,31 @@ function StreetNotNearbyCard({ street }: { street: string | null }) {
   );
 }
 
-function StreetGradeCard() {
+function StreetGradeCard({ view }: { view: GradeView }) {
+  const color =
+    view.kind === 'curb' ? SpotOnColors.orange : view.kind === 'flat' ? SpotOnColors.green : SpotOnColors.gray;
   return (
-    <View style={[styles.card, styles.cardDisabled]}>
+    <View style={[styles.card, { borderColor: color }]}>
       <Text style={styles.cardLabel}>STREET GRADE</Text>
-      <Text style={styles.neutralText}>{'\u{1F6A7} Coming soon'}</Text>
+      {view.kind === 'curb' && (
+        <>
+          <View style={styles.gradeRow}>
+            <Text style={[styles.urgencyText, styles.gradeHeadline, { color }]}>{'⛰️ Curb your wheels'}</Text>
+            <Text style={[styles.gradePercent, { color }]}>{view.percent}</Text>
+          </View>
+          {view.downhill && <Text style={styles.detailText}>{view.downhill}</Text>}
+          <Text style={styles.detailText}>{'Facing downhill: wheels toward the curb. Uphill: away from it.'}</Text>
+        </>
+      )}
+      {view.kind === 'flat' && (
+        <View style={styles.gradeRow}>
+          <Text style={[styles.urgencyText, styles.gradeHeadline, { color }]}>{'✅ Flat — no need to curb'}</Text>
+          <Text style={[styles.gradePercent, { color }]}>{view.percent}</Text>
+        </View>
+      )}
+      {view.kind === 'unknown' && (
+        <Text style={[styles.neutralText, { color: SpotOnColors.navyMuted }]}>{'❔ Grade unknown — curb your wheels if it slopes'}</Text>
+      )}
     </View>
   );
 }
@@ -214,6 +242,9 @@ export default function HereScreen() {
   // Once there's a result on screen, keep it there through re-lookups (street or side
   // switch, Refresh) and show a small "updating" note instead of a full-screen
   // spinner -- tearing the screen down also recreated the map each time.
+  // What the curb says right now (re-worked out on each render, i.e. each lookup).
+  const curb = data && data.street_found !== false ? curbView(data.curb, new Date()) : null;
+
   const busy = state === 'requesting-permission' || state === 'locating' || state === 'loading';
   const showContent = state !== 'error' && data !== null && coords !== null;
   const statusMessage =
@@ -279,15 +310,21 @@ export default function HereScreen() {
               </Text>
             )}
 
+            {data.street_found !== false && data.curb && <CurbStrip curb={data.curb} />}
+
             {data.street_found === false ? (
               <StreetNotNearbyCard street={street} />
             ) : (
               <>
-                <PermitZoneCard badge={getPermitBadge(data.regulations)} />
-                <StreetCleaningCard status={cleaningStatus(data)} />
+                {curb && <CurbCard view={curb} />}
+                {/* When the curb itself rules parking out, permit and cleaning are moot. */}
+                <View style={[styles.results, curb?.blocking && styles.moot]}>
+                  <PermitZoneCard badge={getPermitBadge(data.regulations)} />
+                  <StreetCleaningCard status={cleaningStatus(data)} />
+                </View>
               </>
             )}
-            <StreetGradeCard />
+            {data.street_found !== false && <StreetGradeCard view={gradeView(data)} />}
           </View>
 
           <Pressable style={styles.refreshButton} onPress={refresh}>
@@ -331,6 +368,7 @@ const styles = StyleSheet.create({
   content: { padding: 20, gap: 14 },
   results: { gap: 14 },
   resultsStale: { opacity: 0.45 },
+  moot: { opacity: 0.4 },
   updatingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   mapContainer: {
     height: 160,
@@ -340,6 +378,21 @@ const styles = StyleSheet.create({
     borderColor: SpotOnColors.border,
   },
   map: { flex: 1 },
+  compass: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderWidth: 1,
+    borderColor: SpotOnColors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compassArrow: { color: SpotOnColors.red, fontSize: 8, lineHeight: 9 },
+  compassN: { color: SpotOnColors.navy, fontSize: 11, fontWeight: '800', lineHeight: 12 },
   corridor: { color: SpotOnColors.navy, fontSize: 28, fontWeight: '700' },
   warningText: { color: SpotOnColors.orange, fontSize: 13 },
   fixLink: { color: SpotOnColors.highlight, fontSize: 13, fontWeight: '600', marginBottom: 4 },
@@ -351,7 +404,9 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 10,
   },
-  cardDisabled: { opacity: 0.6 },
+  gradeRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+  gradeHeadline: { flexShrink: 1 },
+  gradePercent: { fontSize: 28, fontWeight: '800' },
   cardLabel: {
     color: SpotOnColors.navyMuted,
     fontSize: 12,

@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from server.bbox import BBox, filter_and_cap
+from server.curbs import CurbIndex
 from server.lookup import Datasets, lookup
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -48,6 +49,11 @@ regulation_rows = load("regulations.json")
 meter_locations = load("meters_locations.json")
 meter_schedules = load("meters_schedules.json")
 meter_rates = load("meters_rates.json")
+# Optional: built by scripts/fetch_street_grades.py. Without it, no grade is returned.
+street_grades = load("street_grades.json") if (DATA_DIR / "street_grades.json").exists() else []
+# Optional: built by scripts/fetch_curbs.py. Without it, no curb zones are returned.
+curb_data = load("curbs.json") if (DATA_DIR / "curbs.json").exists() else None
+curb_index = CurbIndex(zones=curb_data["zones"], policies=curb_data["policies"]) if curb_data else None
 
 # Join meter schedules and rates onto each meter location by post_id, so the client
 # gets one self-contained object per meter instead of three datasets to cross-reference.
@@ -68,7 +74,7 @@ meters = [
     for location in meter_locations
 ]
 
-datasets = Datasets(sweeping=sweeping_rows, regulations=regulation_rows, meters=meters)
+datasets = Datasets(sweeping=sweeping_rows, regulations=regulation_rows, meters=meters, grades=street_grades, curbs=curb_index)
 
 
 @app.get("/health")
@@ -78,6 +84,8 @@ def health():
         "sweeping_rows": len(sweeping_rows),
         "regulation_rows": len(regulation_rows),
         "meters": len(meters),
+        "street_grade_blocks": len(street_grades),
+        "curb_zones": len(curb_index.zones) if curb_index else 0,
     }
 
 

@@ -15,6 +15,8 @@ from server.geo import (
     nearest_on_geometry,
     side_of_line,
 )
+from server.curbs import CurbIndex, curb_at
+from server.grade import grade_at
 from server.streets import normalize_street_name
 
 # How far (meters) a rule's geometry can be from the user's point and still count as
@@ -67,6 +69,13 @@ class Datasets:
     sweeping_by_cnn: dict[str, list[dict]] = field(default_factory=dict)
     # Every street (normalized) that appears anywhere on the sweeping schedule.
     swept_streets: set[str] = field(default_factory=set)
+    # Every street (normalized) with a centerline in the grade data.
+    graded_streets: set[str] = field(default_factory=set)
+    # Elevation profiles per street block (data/street_grades.json); optional.
+    grades: list[dict] = field(default_factory=list)
+    grades_by_cnn: dict[str, dict] = field(default_factory=dict)
+    # SFMTA Digital Curb zones (data/curbs.json); optional.
+    curbs: CurbIndex | None = None
 
     def __post_init__(self):
         if not self.swept_streets:
@@ -76,6 +85,10 @@ class Datasets:
             for row in self.sweeping:
                 by_cnn[row["cnn"]].append(row)
             self.sweeping_by_cnn = dict(by_cnn)
+        if self.grades and not self.grades_by_cnn:
+            self.grades_by_cnn = {block["cnn"]: block for block in self.grades}
+        if self.grades and not self.graded_streets:
+            self.graded_streets = {normalize_street_name(block.get("street")) for block in self.grades}
 
 
 def _blockside_label(block_rows: list[dict], side: str) -> str | None:
@@ -344,11 +357,15 @@ STREET_LINE_SEARCH_M = 400
 
 def _street_segments(data: Datasets, lat: float, lng: float, street: str) -> list[tuple[tuple[float, float], tuple[float, float]]]:
     """(start point, unit direction) of every segment of `street`'s block centerlines
-    within STREET_LINE_SEARCH_M, in the projection centered on lat/lng."""
+    within STREET_LINE_SEARCH_M, in the projection centered on lat/lng: the swept
+    blocks' lines, plus every block's centerline when the grade data (which has them
+    all, swept or not) is loaded."""
     proj = LocalProjection(lat, lng)
     segments = []
-    for _, row in nearest_hits(data.sweeping, "line", lat, lng, STREET_LINE_SEARCH_M):
-        if normalize_street_name(row["corridor"]) != street:
+    rows = [(row, row["corridor"]) for _, row in nearest_hits(data.sweeping, "line", lat, lng, STREET_LINE_SEARCH_M)]
+    rows += [(row, row.get("street")) for _, row in nearest_hits(data.grades, "line", lat, lng, STREET_LINE_SEARCH_M)]
+    for row, name in rows:
+        if normalize_street_name(name) != street:
             continue
         for part in _project_lines(proj, row["line"]):
             for (ax, ay), (bx, by) in zip(part, part[1:]):
@@ -377,6 +394,26 @@ def _lines_up(
         if abs(ux * (point[1] - ay) - uy * (point[0] - ax)) <= max_offset_m:
             return True
     return False
+
+
+# How far the user can be from a block's centerline for its grade to apply, when the
+# block wasn't matched through the sweeping data (unswept blocks). Same margin as the
+# other rules: indoors, GPS easily lands 30m+ off the street.
+GRADE_BLOCK_MAX_M = SWEEPING_MAX_M
+
+
+def _grade(data: Datasets, lat: float, lng: float, cnn: str | None, hint: str | None) -> dict | None:
+    """Grade at the user's spot: on the matched block, or for an unswept block, the
+    nearest block of the street asked for (any street, without a hint)."""
+    block = data.grades_by_cnn.get(cnn) if cnn else None
+    if block is None:
+        for hit, row in nearest_hits(data.grades, "line", lat, lng, GRADE_BLOCK_MAX_M):
+            if hit.beyond_end_m > BLOCK_END_SLACK_M:
+                continue
+            if hint is None or normalize_street_name(row.get("street")) == hint:
+                block = row
+                break
+    return grade_at(block, lat, lng) if block else None
 
 
 def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, side: str | None = None) -> dict:
@@ -449,9 +486,9 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
     # the rules nearby belong to some other street: the client says "too far from X to
     # tell" rather than showing them under X's name.
     street_found = True
-    # Only a street with blocks in the sweeping data can be checked; otherwise the hint
-    # is trusted as before.
-    verify = bool(hint) and hint in data.swept_streets
+    # Only a street with known centerlines (sweeping or grade data) can be checked;
+    # otherwise the hint is trusted as before.
+    verify = bool(hint) and (hint in data.swept_streets or hint in data.graded_streets)
     segments = _street_segments(data, lat, lng, hint) if verify and not nearest else []
     if nearest:
         regulation_result = _regulations_on_block_side(data, lat, lng, nearest["line"], chosen_side)
@@ -472,6 +509,13 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
             reg_hits = [(h, row) for h, row in reg_hits if _lines_up(segments, h.foot, h.direction, REGULATION_CURB_MAX_M)]
             street_found = bool(reg_hits)
         regulation_result = [row for _, row in reg_hits[:REGULATION_LIMIT]]
+
+    # Without a hint, the grade is still for the street the rest of the answer is about.
+    grade_street = hint or (normalize_street_name(corridor) if corridor else None)
+    grade = _grade(data, lat, lng, cnn, grade_street) if street_found else None
+    # The curb zones along the user's side of the block: the face of this street that
+    # lies toward the side settled on above (the nearest face if no side is known).
+    curb = curb_at(data.curbs, lat, lng, grade_street, _compass_vector(blockside)) if street_found else None
 
     meter_hits = nearest_matches(data.meters, "shape", lat, lng, METER_MAX_M)
     if hint:
@@ -503,7 +547,9 @@ def lookup(data: Datasets, lat: float, lng: float, street: str | None = None, si
         "sweeping": sweeping_result,
         "sweeping_coverage": coverage,
         "street_found": street_found,
+        "grade": grade,
         "regulations": regulation_result,
         "meters": meter_result,
         "candidates": candidates,
+        "curb": curb,
     }

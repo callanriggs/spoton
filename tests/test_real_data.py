@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from server.curbs import CurbIndex
 from server.lookup import Datasets, lookup
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -34,7 +35,14 @@ def data():
     def load(name):
         return json.loads((DATA_DIR / name).read_text(encoding="utf-8"))
 
-    return Datasets(sweeping=load("street_sweeping.json"), regulations=load("regulations.json"), meters=[])
+    grades = load("street_grades.json") if (DATA_DIR / "street_grades.json").exists() else []
+    curbs = None
+    if (DATA_DIR / "curbs.json").exists():
+        raw = load("curbs.json")
+        curbs = CurbIndex(zones=raw["zones"], policies=raw["policies"])
+    return Datasets(
+        sweeping=load("street_sweeping.json"), regulations=load("regulations.json"), meters=[], grades=grades, curbs=curbs
+    )
 
 
 def sweep_names(result):
@@ -227,3 +235,100 @@ def test_own_unswept_block_still_found(data):
     result = lookup(data, 37.80228, -122.4237, street="Chestnut Street")
     assert result["street_found"] is True
     assert result["regulations"][0]["objectid"] == "5715"
+
+
+# Street grade from lidar (data/street_grades.json, scripts/fetch_street_grades.py).
+needs_grades = pytest.mark.skipif(
+    not (DATA_DIR / "street_grades.json").exists(), reason="run scripts/fetch_street_grades.py"
+)
+
+
+@needs_grades
+def test_chestnut_van_ness_to_polk_grade(data):
+    # Unswept block: the grade comes from the street's own centerline. ~7%, falling
+    # from Polk (38m) to Van Ness (29m).
+    grade = lookup(data, 37.80240, -122.4239, street="Chestnut Street")["grade"]
+    assert 6 <= grade["percent"] <= 9
+    assert grade["downhill_toward"] == "Van Ness Ave"
+
+
+@needs_grades
+@pytest.mark.parametrize("north_m", [-40, 40])
+def test_chestnut_grade_with_indoor_gps_drift(data, north_m):
+    # Indoors the fix lands well off the street; the other cards still answer for
+    # Chestnut there, so the grade must too (it used to give up past 30m).
+    lat, lng = offset((37.80240, -122.4239), 0, north_m)
+    result = lookup(data, lat, lng, street="Chestnut Street")
+    assert result["street_found"]
+    assert 6 <= result["grade"]["percent"] <= 9
+    assert result["grade"]["downhill_toward"] == "Van Ness Ave"
+
+
+@needs_grades
+def test_van_ness_is_flat(data):
+    grade = lookup(data, 37.80270, -122.42490, street="Van Ness Avenue")["grade"]
+    assert grade["percent"] < 2
+
+
+@needs_grades
+@pytest.mark.parametrize(
+    "street, point, official",
+    [
+        # SF Public Works' published steepest blocks.
+        ("22nd Street", (37.75486, -122.42829), 31.5),  # Church to Vicksburg, mid-block
+        ("Jones Street", (37.80008, -122.41585), 29.0),  # Union to Filbert, mid-block
+        ("Duboce Avenue", (37.76902, -122.43795), 27.9),  # Buena Vista to Alpine
+        # Filbert, Hyde to Leavenworth: terraced, so only its steep stretch is 31.5%.
+        ("Filbert Street", (37.80029, -122.41800), 31.5),
+    ],
+)
+def test_steepest_blocks(data, street, point, official):
+    grade = lookup(data, *point, street=street)["grade"]
+    assert abs(grade["percent"] - official) <= 2
+
+
+needs_curbs = pytest.mark.skipif(not (DATA_DIR / "curbs.json").exists(), reason="run scripts/fetch_curbs.py")
+
+
+def zone_here(curb):
+    return next(z for z in curb["zones"] if z["start_m"] <= curb["at_m"] <= z["end_m"])
+
+
+@needs_curbs
+def test_francisco_north_has_the_school_shuttle_zone(data):
+    # Francisco St, Van Ness-Polk, north side (the school): a commuter shuttle zone
+    # Tue-Fri 7:00-16:30 (Mon from 8:00) mid-block, free parking either side.
+    lat, lng = offset((37.80345, -122.4238), -20, 0)
+    curb = lookup(data, lat, lng, street="Francisco Street", side="North")["curb"]
+    assert (curb["from_st"], curb["to_st"]) == ("POLK ST", "VAN NESS AVE")
+    assert (curb["from_dir"], curb["to_dir"]) == ("E", "W")  # Polk is east of Van Ness
+    zone = zone_here(curb)
+    assert zone["kind"] == "shuttle"
+    assert {(r["start"], r["end"]) for r in zone["rules"] if r["activity"] == "loading"} == {("07:00", "16:30"), ("08:00", "16:30")}
+
+
+@needs_curbs
+def test_francisco_south_has_no_shuttle_zone(data):
+    curb = lookup(data, 37.80318, -122.4238, street="Francisco Street", side="South")["curb"]
+    assert "shuttle" not in {z["kind"] for z in curb["zones"]}
+
+
+@needs_curbs
+def test_chestnut_two_hour_spaces_are_parking(data):
+    # The generic all-day "no parking" policy on these zones must not turn ordinary
+    # 2-hour spaces into no parking.
+    curb = lookup(data, 37.80250, -122.4237, street="Chestnut Street")["curb"]
+    zone = zone_here(curb)
+    assert zone["kind"] == "parking"
+    assert [r["max_stay_h"] for r in zone["rules"]] == [2]
+
+
+@needs_curbs
+def test_van_ness_west_is_bus_zones_and_driveways(data):
+    # The user's observation: no parking spots on this stretch of the west side.
+    curb = lookup(data, 37.80275, -122.42500, street="Van Ness Avenue", side="West")["curb"]
+    kinds = [z["kind"] for z in curb["zones"]]
+    assert "bus" in kinds
+    assert (curb["from_dir"], curb["to_dir"]) == ("S", "N")  # Chestnut is south of Francisco
+    parking_m = sum(z["end_m"] - z["start_m"] for z in curb["zones"] if z["kind"] == "parking")
+    assert parking_m < 10

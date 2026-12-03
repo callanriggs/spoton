@@ -1,7 +1,7 @@
-"""Shared helper for pulling a full Socrata dataset (data.sfgov.org) via pagination."""
+"""Shared helper for pulling a full Socrata dataset (data.sf.gov) via pagination."""
 import requests
 
-BASE_URL = "https://data.sfgov.org/resource/{dataset_id}.json"
+BASE_URL = "https://data.sf.gov/resource/{dataset_id}.json"
 PAGE_SIZE = 5000
 
 
